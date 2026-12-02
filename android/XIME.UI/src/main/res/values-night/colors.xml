@@ -1,0 +1,35 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <color name="xoeris_text_primary">@color/xoeris_text_primary_dark</color>
+    <color name="xoeris_text_secondary">@color/xoeris_text_secondary_dark</color>
+    <color name="xoeris_surface_card">#FF1A1A1E</color>
+
+    <!-- ==========================================================
+         Theme aware widget surfaces — NIGHT overrides.
+         The LIGHT counterparts live in values/colors.xml.
+         ========================================================== -->
+
+    <!-- Dropdown / popup menus -->
+    <color name="xoeris_dropdown_surface">#FF1C1C1E</color>
+    <color name="xoeris_dropdown_stroke">#FF2C2C2E</color>
+    <color name="xoeris_dropdown_text">#FFFFFFFF</color>
+    <color name="xoeris_dropdown_indicator">#FF8E8E93</color>
+    <color name="xoeris_popup_surface">#9918181F</color>
+
+    <!-- Unchecked controls (checkbox, segmented buttons, inputs) -->
+    <color name="xoeris_control_surface">#FF1C1C1E</color>
+    <color name="xoeris_control_stroke">#FF3A3A3C</color>
+    <color name="xoeris_control_on_surface">#FFFFFFFF</color>
+
+    <!-- Chart widget -->
+    <color name="xoeris_chart_surface">#FF121214</color>
+    <color name="xoeris_chart_grid">#FF1F1F24</color>
+    <color name="xoeris_chart_axis">#FF2C2C2E</color>
+    <color name="xoeris_chart_label">#FF8E8E93</color>
+    <color name="xoeris_chart_track">#15FFFFFF</color>
+    <color name="xoeris_chart_border">#25FFFFFF</color>
+
+    <!-- Bottom navigation icons -->
+    <color name="xoeris_nav_inactive">#A0FFFFFF</color>
+    <color name="xoeris_nav_selected">#FFFFFFFF</color>
+</resources>

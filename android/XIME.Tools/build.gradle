@@ -1,0 +1,81 @@
+plugins {
+    alias(libs.plugins.android.library)
+}
+
+android {
+    namespace 'xime.tools'
+    compileSdk 37
+
+    defaultConfig {
+        minSdk 24
+        testInstrumentationRunner "androidx.test.runner.AndroidJUnitRunner"
+        consumerProguardFiles "consumer-rules.pro"
+
+        externalNativeBuild {
+            cmake {
+                cppFlags "-std=c++17"
+            }
+        }
+        ndk {
+            abiFilters "arm64-v8a", "armeabi-v7a", "x86_64", "x86"
+        }
+    }
+
+    externalNativeBuild {
+        cmake {
+            path "src/main/cpp/CMakeLists.txt"
+            version "4.1.1"
+        }
+    }
+
+    buildTypes {
+        release {
+            minifyEnabled false
+            proguardFiles getDefaultProguardFile('proguard-android-optimize.txt'), 'proguard-rules.pro'
+        }
+    }
+
+    buildFeatures {
+        buildConfig = true
+    }
+
+    compileOptions {
+        sourceCompatibility JavaVersion.VERSION_11
+        targetCompatibility JavaVersion.VERSION_11
+    }
+}
+
+// Invoke WSL2 ./configure for each ABI before the NDK CMake build.
+// The script stamps a per-ABI sentinel file so repeated builds only
+// re-run configure if the sentinel is absent or stale.
+task wsl2ConfigureNative(type: Exec) {
+    def scriptPath = "${projectDir.absolutePath.replace('\\', '/')}/scripts/wsl2_configure.sh"
+    commandLine 'wsl', '-e', 'bash', '-c', scriptPath
+    // WSL is a Windows-host build tool and is absent from Android/Termux builds.
+    onlyIf { System.getProperty('os.name').toLowerCase(Locale.ROOT).contains('windows') }
+    // Do not fail the build on Windows hosts that do not have WSL2 installed —
+    // in that case the pre-generated headers in android-config/ must already
+    // exist (e.g. checked in from a WSL2 machine).
+    ignoreExitValue true
+}
+
+preBuild.dependsOn wsl2ConfigureNative
+
+dependencies {
+    implementation project(':XIME.Core')
+    // The file screens (xime.tools.files).
+    implementation project(':XIME.UI')
+    implementation project(':XIME.Media')
+    implementation libs.recyclerview
+    // Literal coordinates: each host app has its own version catalog.
+    implementation "org.apache.commons:commons-compress:1.28.0"
+    implementation "org.tukaani:xz:1.10"
+    implementation "com.github.junrar:junrar:7.5.5"
+    // APK tools (xime.tools.files.ApkTools): signing, manifest and resource editing, dex files.
+    implementation "com.android.tools.build:apksig:8.7.3"
+    implementation "io.github.reandroid:ARSCLib:1.3.8"
+    implementation "com.android.tools.smali:smali-dexlib2:3.0.9"
+
+    implementation libs.appcompat
+    implementation libs.androidx.annotation
+}

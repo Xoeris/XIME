@@ -1,0 +1,67 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- Xoeris Core Palette -->
+    <color name="xoeris_primary">#FFFFD600</color> <!-- Yellow gold -->
+    <color name="xoeris_accent">#FFFFD600</color> <!-- Yellow gold -->
+    <color name="xoeris_success">#FF2196F3</color> <!-- Blue (Unified) -->
+    <color name="xoeris_warning">#FFFF9500</color>
+    <color name="xoeris_error">#FFFF3B30</color>
+
+    <!-- AmbientGlass & Surface -->
+    <color name="xoeris_glass_white">#15FFFFFF</color>
+    <color name="xoeris_glass_dark">#25000000</color>
+    <color name="xoeris_glass_border">#30FFFFFF</color>
+    <color name="xoeris_glass_highlight">#45FFFFFF</color>
+
+    <!-- Backgrounds -->
+    <color name="xoeris_bg_light">#FFF2F2F7</color>
+    <color name="xoeris_bg_dark">#FF0F0F0F</color>
+    <color name="xoeris_surface_card">#FFFFFFFF</color>
+
+    <!-- Text -->
+    <color name="xoeris_text_primary">@color/xoeris_text_primary_light</color>
+    <color name="xoeris_text_secondary">@color/xoeris_text_secondary_light</color>
+    <color name="xoeris_text_primary_light">#FF000000</color>
+    <color name="xoeris_text_secondary_light">#8E8E93</color>
+    <color name="xoeris_text_primary_dark">#FFFFFF</color>
+    <color name="xoeris_text_secondary_dark">#AEAEB2</color>
+
+    <!-- Effects -->
+    <color name="xoeris_on_primary">#FF000000</color>
+    <color name="xoeris_glow_yellow">#40FFD600</color>
+    <color name="xoeris_ripple_light">#20000000</color>
+    <color name="xoeris_ripple_dark">#20FFFFFF</color>
+
+    <!-- ==========================================================
+         Theme aware widget surfaces — LIGHT values.
+         The NIGHT counterparts live in values-night/colors.xml.
+         Every widget that draws its own colours resolves them from
+         here so it follows the active day/night configuration.
+         ========================================================== -->
+
+    <!-- Dropdown / popup menus -->
+    <color name="xoeris_dropdown_surface">#FFFFFFFF</color>
+    <color name="xoeris_dropdown_stroke">#FFC1C7CE</color>
+    <color name="xoeris_dropdown_text">#FF191C1E</color>
+    <color name="xoeris_dropdown_indicator">#FF6F757A</color>
+    <color name="xoeris_popup_surface">#99FFFFFF</color>
+
+    <!-- Unchecked controls (checkbox, segmented buttons, inputs) -->
+    <color name="xoeris_control_surface">#FFF1F3F8</color>
+    <color name="xoeris_control_stroke">#FFC1C7CE</color>
+    <color name="xoeris_control_on_surface">#FF191C1E</color>
+
+    <!-- Chart widget -->
+    <color name="xoeris_chart_surface">#FFFFFFFF</color>
+    <color name="xoeris_chart_grid">#FFE3E5EA</color>
+    <color name="xoeris_chart_axis">#FFC1C7CE</color>
+    <color name="xoeris_chart_label">#FF6F757A</color>
+    <color name="xoeris_chart_track">#1F191C1E</color>
+    <color name="xoeris_chart_border">#33000000</color>
+
+    <!-- Bottom navigation icons -->
+    <color name="xoeris_nav_inactive">#61000000</color>
+    <color name="xoeris_nav_selected">#FF000000</color>
+</resources>
+
+

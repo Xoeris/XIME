@@ -1,0 +1,6 @@
+[package]
+name = "xime-sys"
+version = "0.2.0"
+edition = "2024"
+publish = false
+build = "build.rs"

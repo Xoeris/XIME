@@ -1,0 +1,18 @@
+# ADR-003 First public release allowlist (XIME Open)
+# One path relative to XIME root per line.
+ABI.md
+native/CMakeLists.txt
+native/xime.map
+native/core
+native/media
+native/blur
+native/files
+native/graphics
+native/tests
+native/tools/xime_play.cpp
+native/third_party
+bindings/c
+bindings/dotnet
+bindings/rust
+windows/XIME/XIME.Core
+windows/XIME/XIME.Media

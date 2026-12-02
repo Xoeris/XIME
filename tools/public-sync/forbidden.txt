@@ -1,0 +1,8 @@
+# ADR-003 Forbidden strings for XIME Open (case-insensitive grep, one per line)
+Sarah
+Serpher
+Elarion
+xeoris.com
+juanRouterKey
+SpotifyYouTubeMatcher
+SmartLyricsRetriever

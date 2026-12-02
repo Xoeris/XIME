@@ -1,0 +1,47 @@
+<?xml version="1.0" encoding="utf-8"?>
+<RelativeLayout xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:app="http://schemas.android.com/apk/res-auto"
+    android:id="@+id/xime_file_root"
+    android:layout_width="match_parent"
+    android:layout_height="match_parent"
+    android:background="#FF0F0F0F">
+
+    <FrameLayout
+        android:id="@+id/xime_file_content"
+        android:layout_width="match_parent"
+        android:layout_height="match_parent"
+        android:background="#FF0F0F0F"
+        android:clipToPadding="false" />
+
+    <xime.ui.menu.HeaderMenu
+        android:id="@+id/xime_file_header"
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        app:xoerisBlurRadius="30"
+        app:xoerisBlurType="glass"
+        app:xoerisCornerRadius="30dp"
+        app:xoerisHeaderStyle="style2">
+
+        <xime.ui.common.IconButton
+            android:id="@+id/xime_file_back"
+            android:layout_width="40dp"
+            android:layout_height="40dp"
+            android:layout_alignParentStart="true"
+            android:layout_centerVertical="true"
+            android:layout_marginStart="14dp"
+            android:background="?attr/selectableItemBackgroundBorderless"
+            android:contentDescription="Back"
+            android:scaleType="centerInside"
+            android:src="@drawable/xime_file_back_icon" />
+    </xime.ui.menu.HeaderMenu>
+
+    <!-- Holds the app's main footer; a screen's own options float above it. -->
+    <LinearLayout
+        android:id="@+id/xime_file_stack"
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:layout_alignParentBottom="true"
+        android:orientation="vertical">
+
+    </LinearLayout>
+</RelativeLayout>

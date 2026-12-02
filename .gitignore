@@ -1,0 +1,37 @@
+build/
+.cxx/
+.gradle/
+bin/
+obj/
+.idea/
+.kotlin/
+local.properties
+
+# >>> secrets and build output (added for the GitHub upload)
+*.keystore
+*.jks
+*.p12
+*.pfx
+local.properties
+.env
+.env.*
+*.hprof
+*.apk
+*.aab
+*.xem
+*.log
+*.pyc
+__pycache__/
+.gradle/
+.cxx/
+node_modules/
+.backup/
+.vs/
+obj/
+publish/
+**/bin/Debug/
+**/bin/Release/
+**/android/**/build/
+**/android/build/
+# <<<
+bindings/rust/target/

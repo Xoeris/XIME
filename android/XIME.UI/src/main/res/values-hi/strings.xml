@@ -1,0 +1,11 @@
+<?xml version='1.0' encoding='utf-8'?>
+<resources>
+    <string name="app_name">XIME</string>
+    <string name="xoeris_fluid_pill_default_text">Xoeris System</string>
+    <string name="no_track_playing">कोई ट्रैक नहीं बज रहा है</string>
+    <string name="unknown_artist">अज्ञात कलाकार</string>
+    <string name="ask_System_hint">खोजें...</string>
+    <string name="ask_a_follow_up_use_to_tag_docs_or_files">अनुवर्ती पूछें. दस्तावेज़ों या फ़ाइलों को टैग करने के लिए @ का उपयोग करें।</string>
+    <string name="xoeris_browser_menu_address_hint">Search or type URL</string>
+    <string name="google_web_client_id">524675690417-dcv6vl2pttfp00vlu3h5pbsqdp7m4dth.apps.googleusercontent.com</string>
+</resources>

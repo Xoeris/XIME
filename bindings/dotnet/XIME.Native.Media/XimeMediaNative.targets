@@ -1,0 +1,70 @@
+<!--
+  Builds xime_media_c with CMake and copies it beside every app that references the binding, for the platform being
+  built (RuntimeIdentifier, else this machine):
+    linux-*, osx-*   only on a machine of that kind; uses the installed FFmpeg, which is not copied.
+    win-x64, -arm64  on Windows (Visual Studio C++), or cross-built on Linux x64; FFmpeg's LGPL DLLs are downloaded by
+                     tools/fetch_windows_deps.py and copied too.
+  For anything else pass -p:XimeMediaLibrary=<path to a library you built>.
+-->
+<Project>
+  <PropertyGroup>
+    <_XimeHostOs Condition="$([MSBuild]::IsOSPlatform('Linux'))">linux</_XimeHostOs>
+    <_XimeHostOs Condition="$([MSBuild]::IsOSPlatform('OSX'))">osx</_XimeHostOs>
+    <_XimeHostOs Condition="$([MSBuild]::IsOSPlatform('Windows'))">win</_XimeHostOs>
+    <_XimeHostArch>$([System.Runtime.InteropServices.RuntimeInformation]::ProcessArchitecture.ToString().ToLowerInvariant())</_XimeHostArch>
+    <_XimeHostRid>$(_XimeHostOs)-$(_XimeHostArch)</_XimeHostRid>
+    <_XimeRid>$(RuntimeIdentifier)</_XimeRid>
+    <_XimeRid Condition="'$(_XimeRid)' == ''">$(_XimeHostRid)</_XimeRid>
+    <_XimeRoot>$([System.IO.Path]::GetFullPath('$(MSBuildThisFileDirectory)../../..'))</_XimeRoot>
+    <_XimeBuildDir>$(_XimeRoot)/build/dotnet/$(_XimeRid)</_XimeBuildDir>
+
+    <_XimeWindows Condition="'$(_XimeRid)' == 'win-x64' Or '$(_XimeRid)' == 'win-arm64'">true</_XimeWindows>
+    <_XimeCross Condition="'$(_XimeWindows)' == 'true' And '$(_XimeHostRid)' == 'linux-x64'">true</_XimeCross>
+    <_XimeBuild Condition="'$(XimeMediaLibrary)' == '' And ('$(_XimeRid)' == '$(_XimeHostRid)' Or '$(_XimeCross)' == 'true' Or ('$(_XimeWindows)' == 'true' And '$(_XimeHostOs)' == 'win'))">true</_XimeBuild>
+
+    <_XimeLibraryName>libxime_media_c.so</_XimeLibraryName>
+    <_XimeLibraryName Condition="$(_XimeRid.StartsWith('osx'))">libxime_media_c.dylib</_XimeLibraryName>
+    <_XimeLibraryName Condition="'$(_XimeWindows)' == 'true'">xime_media_c.dll</_XimeLibraryName>
+    <_XimeFFmpegDir>$(_XimeRoot)/build/deps/ffmpeg-$(_XimeRid)</_XimeFFmpegDir>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <!-- CMake from PATH is used; without it, the one that comes with the Android SDK. -->
+    <_XimeSdkCMake Include="$(ANDROID_HOME)/cmake/*/bin/cmake;/opt/android-sdk/cmake/*/bin/cmake" />
+  </ItemGroup>
+
+  <Target Name="BuildXimeMediaNative" BeforeTargets="AssignTargetPaths">
+    <PropertyGroup>
+      <XimeCMake Condition="'$(XimeCMake)' == '' And (Exists('/usr/bin/cmake') Or Exists('/usr/local/bin/cmake') Or Exists('/opt/homebrew/bin/cmake'))">cmake</XimeCMake>
+      <XimeCMake Condition="'$(XimeCMake)' == '' And '@(_XimeSdkCMake)' != ''">%(_XimeSdkCMake.FullPath)</XimeCMake>
+      <XimeCMake Condition="'$(XimeCMake)' == ''">cmake</XimeCMake>
+      <_XimePython>python3</_XimePython>
+      <_XimePython Condition="'$(_XimeHostOs)' == 'win'">python</_XimePython>
+      <_XimeConfigure>-S &quot;$(_XimeRoot)/native&quot; -B &quot;$(_XimeBuildDir)&quot; -DCMAKE_BUILD_TYPE=Release -DXIME_GRAPHICS=OFF -DXIME_TESTS=OFF</_XimeConfigure>
+      <_XimeConfigure Condition="'$(_XimeWindows)' == 'true'">$(_XimeConfigure) -DXIME_FFMPEG_DIR=&quot;$(_XimeFFmpegDir)&quot; -DCMAKE_RUNTIME_OUTPUT_DIRECTORY=&quot;$(_XimeBuildDir)/bin&quot; -DCMAKE_RUNTIME_OUTPUT_DIRECTORY_RELEASE=&quot;$(_XimeBuildDir)/bin&quot;</_XimeConfigure>
+      <_XimeConfigure Condition="'$(_XimeCross)' == 'true'">$(_XimeConfigure) -DCMAKE_TOOLCHAIN_FILE=&quot;$(_XimeRoot)/tools/windows-toolchain.cmake&quot; -DXIME_WINDOWS_ARCH=x86_64</_XimeConfigure>
+      <_XimeConfigure Condition="'$(_XimeCross)' == 'true' And '$(_XimeRid)' == 'win-arm64'">$(_XimeConfigure.Replace('XIME_WINDOWS_ARCH=x86_64', 'XIME_WINDOWS_ARCH=aarch64'))</_XimeConfigure>
+      <!-- Cross-building has no Ninja requirement; Visual Studio needs the target named. -->
+      <_XimeConfigure Condition="'$(_XimeWindows)' == 'true' And '$(_XimeHostOs)' == 'win'">$(_XimeConfigure) -A $(_XimeRid.Substring(4).Replace('arm64', 'ARM64'))</_XimeConfigure>
+    </PropertyGroup>
+    <Exec Condition="'$(_XimeBuild)' == 'true' And '$(_XimeWindows)' == 'true'" Command="$(_XimePython) &quot;$(_XimeRoot)/tools/fetch_windows_deps.py&quot; $(_XimeRid)" />
+    <Exec Condition="'$(_XimeBuild)' == 'true'" Command="&quot;$(XimeCMake)&quot; $(_XimeConfigure)" StandardOutputImportance="Low" />
+    <Exec Condition="'$(_XimeBuild)' == 'true'" Command="&quot;$(XimeCMake)&quot; --build &quot;$(_XimeBuildDir)&quot; --config Release --target xime_media_c --parallel" StandardOutputImportance="Low" />
+    <PropertyGroup>
+      <XimeMediaLibrary Condition="'$(_XimeBuild)' == 'true' And '$(_XimeWindows)' != 'true'">$(_XimeBuildDir)/media/$(_XimeLibraryName)</XimeMediaLibrary>
+      <XimeMediaLibrary Condition="'$(_XimeBuild)' == 'true' And '$(_XimeWindows)' == 'true'">$(_XimeBuildDir)/bin/$(_XimeLibraryName)</XimeMediaLibrary>
+    </PropertyGroup>
+    <Warning Condition="'$(XimeMediaLibrary)' == ''" Text="XIME: no xime_media_c library for '$(_XimeRid)' can be built here; playback will not work. Build on that platform, or pass -p:XimeMediaLibrary=..." />
+    <ItemGroup Condition="'$(XimeMediaLibrary)' != ''">
+      <_XimeNative Include="$(XimeMediaLibrary)" />
+    </ItemGroup>
+    <ItemGroup Condition="'$(_XimeWindows)' == 'true' And '$(_XimeBuild)' == 'true'">
+      <!-- Only the libraries the engine uses, with FFmpeg's licence, which has to travel with them. -->
+      <_XimeNative Include="$(_XimeFFmpegDir)/bin/avcodec-*.dll;$(_XimeFFmpegDir)/bin/avformat-*.dll;$(_XimeFFmpegDir)/bin/avutil-*.dll;$(_XimeFFmpegDir)/bin/swresample-*.dll" />
+      <None Include="$(_XimeFFmpegDir)/LICENSE.txt" Link="FFmpeg-LICENSE.txt" CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" Visible="false" />
+    </ItemGroup>
+    <ItemGroup>
+      <None Include="@(_XimeNative)" Link="%(Filename)%(Extension)" CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" ExcludeFromSingleFile="true" Visible="false" />
+    </ItemGroup>
+  </Target>
+</Project>

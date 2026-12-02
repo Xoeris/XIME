@@ -1,0 +1,7 @@
+<?xml version="1.0" encoding="utf-8"?>
+<menu xmlns:android="http://schemas.android.com/apk/res/android">
+    <item android:id="@+id/xime_archive_extract" android:icon="@drawable/xime_file_extract" android:title="Extract" />
+    <item android:id="@+id/xime_archive_quick" android:icon="@drawable/xime_file_quick" android:title="Quick extract here" />
+    <item android:id="@+id/xime_archive_test" android:icon="@drawable/xime_file_test" android:title="Test archive" />
+    <item android:id="@+id/xime_archive_info" android:icon="@drawable/xime_file_info" android:title="Details" />
+</menu>

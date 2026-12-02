@@ -1,0 +1,17 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <TargetFramework>net8.0</TargetFramework>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <Nullable>enable</Nullable>
+    <!-- The app's RuntimeIdentifier has to reach XimeMediaNative.targets, which picks the native library by it. -->
+    <IsRidAgnostic>false</IsRidAgnostic>
+  </PropertyGroup>
+  <ItemGroup>
+    <PackageReference Include="TagLibSharp" Version="2.3.0" />
+  </ItemGroup>
+  <ItemGroup>
+    <ProjectReference Include="..\XIME.Core\XIME.Core.csproj" />
+    <!-- Playback: XIME's C++ engine. -->
+    <ProjectReference Include="..\..\..\bindings\dotnet\XIME.Native.Media\XIME.Native.Media.csproj" />
+  </ItemGroup>
+</Project>

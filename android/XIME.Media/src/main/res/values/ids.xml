@@ -1,0 +1,7 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <item name="playingNowHeader" type="id" />
+    <item name="playingNowHeaderTitle" type="id" />
+    <item name="btnFullscreenExpand" type="id" />
+    <item name="file_thumbnail_request" type="id" />
+</resources>

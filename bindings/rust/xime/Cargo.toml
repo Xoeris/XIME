@@ -1,0 +1,8 @@
+[package]
+name = "xime"
+version = "0.2.0"
+edition = "2024"
+publish = false
+
+[dependencies]
+xime-sys = { path = "../xime-sys" }

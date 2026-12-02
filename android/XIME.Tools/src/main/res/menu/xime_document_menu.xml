@@ -1,0 +1,5 @@
+<?xml version="1.0" encoding="utf-8"?>
+<menu xmlns:android="http://schemas.android.com/apk/res/android">
+    <item android:id="@+id/xime_document_open_with" android:icon="@drawable/xime_file_open" android:title="Open with" />
+    <item android:id="@+id/xime_document_info" android:icon="@drawable/xime_file_info" android:title="Details" />
+</menu>

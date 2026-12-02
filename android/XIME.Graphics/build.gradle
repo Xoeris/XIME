@@ -1,0 +1,46 @@
+plugins {
+    alias(libs.plugins.android.library)
+}
+
+android {
+    namespace 'xime.graphics'
+    compileSdk 37
+
+    defaultConfig {
+        externalNativeBuild {
+            cmake {
+                // All ABIs: apps that use XIME.Graphics also ship 32-bit builds.
+                arguments "-DXIME_JNI=ON", "-DXIME_GRAPHICS=OFF", "-DXIME_MEDIA=OFF", "-DXIME_TESTS=OFF",
+                        "-DANDROID_STL=c++_static"
+                targets "xime_blur_jni"
+            }
+        }
+        minSdk 24
+        testInstrumentationRunner "androidx.test.runner.AndroidJUnitRunner"
+        consumerProguardFiles "consumer-rules.pro"
+    }
+
+    // The panel blur's C++ (native/blur).
+    externalNativeBuild {
+        cmake {
+            path "../../native/CMakeLists.txt"
+            version "4.1.1"
+        }
+    }
+
+    buildTypes {
+        release {
+            minifyEnabled false
+            proguardFiles getDefaultProguardFile('proguard-android-optimize.txt'), 'proguard-rules.pro'
+        }
+    }
+    compileOptions {
+        sourceCompatibility JavaVersion.VERSION_11
+        targetCompatibility JavaVersion.VERSION_11
+    }
+}
+
+dependencies {
+    implementation project(':XIME.Core')
+    implementation libs.appcompat
+}

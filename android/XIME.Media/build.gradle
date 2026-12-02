@@ -1,0 +1,65 @@
+plugins {
+    alias(libs.plugins.android.library)
+}
+
+android {
+    namespace 'xime.media'
+    compileSdk 37
+
+    defaultConfig {
+        externalNativeBuild {
+            cmake {
+                // All ABIs: apps that use XIME.Media also ship 32-bit builds.
+                arguments "-DXIME_JNI=ON", "-DXIME_GRAPHICS=OFF", "-DXIME_BLUR=OFF", "-DXIME_TESTS=OFF", "-DANDROID_STL=c++_static"
+                targets "xime_media_jni"
+            }
+        }
+        minSdk 24
+        testInstrumentationRunner "androidx.test.runner.AndroidJUnitRunner"
+        consumerProguardFiles "consumer-rules.pro"
+    }
+
+    // The playback queue's C++ (native/media).
+    externalNativeBuild {
+        cmake {
+            path "../../native/CMakeLists.txt"
+            version "4.1.1"
+        }
+    }
+
+    buildTypes {
+        release {
+            minifyEnabled false
+            proguardFiles getDefaultProguardFile('proguard-android-optimize.txt'), 'proguard-rules.pro'
+        }
+    }
+    compileOptions {
+        sourceCompatibility JavaVersion.VERSION_11
+        targetCompatibility JavaVersion.VERSION_11
+    }
+}
+
+dependencies {
+    implementation libs.appcompat
+    implementation libs.androidx.media
+    
+    // Room database
+    implementation libs.room.runtime
+    annotationProcessor libs.room.compiler
+    
+    // JSON parsing
+    implementation libs.gson
+    
+    // XIME UI dependency
+    implementation project(':XIME.UI')
+
+    // UI dependencies for media components
+    implementation libs.material
+    implementation libs.recyclerview
+    implementation libs.constraintlayout
+    implementation project(':XIME.Imaging')
+
+    // Utils
+    implementation libs.androidx.localbroadcastmanager
+    implementation libs.okhttp
+}

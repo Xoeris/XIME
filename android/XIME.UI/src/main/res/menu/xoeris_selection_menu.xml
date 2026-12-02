@@ -1,0 +1,8 @@
+<?xml version="1.0" encoding="utf-8"?>
+<menu xmlns:android="http://schemas.android.com/apk/res/android">
+    <!-- At most four: a FooterMenu splits more into pages. Back ends the selection. -->
+    <item android:id="@id/xoeris_select_all" android:icon="@drawable/xoeris_check_box_marked" android:title="Select all" />
+    <item android:id="@id/xoeris_copy_items" android:icon="@drawable/xoeris_content_copy" android:title="Copy to other pane" />
+    <item android:id="@id/xoeris_move_items" android:icon="@drawable/xoeris_file_move" android:title="Move to other pane" />
+    <item android:id="@id/xoeris_delete_items" android:icon="@drawable/xoeris_delete" android:title="Delete" />
+</menu>
