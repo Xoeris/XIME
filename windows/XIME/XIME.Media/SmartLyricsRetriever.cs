@@ -221,7 +221,7 @@ public static class SmartLyricsRetriever
                 }
                 string body = await resp.Content.ReadAsStringAsync(cts.Token);
                 if (string.IsNullOrWhiteSpace(body)) continue;
-                var converted = ParseLyricsPlusJson(body, artist, durationSec);
+                var converted = ParseLyricsPlusJson(body, title, artist, durationSec);
                 if (!string.IsNullOrWhiteSpace(converted)) return converted;
             }
             catch (OperationCanceledException) when (!ct.IsCancellationRequested) { failedMirrors++; }
@@ -235,15 +235,61 @@ public static class SmartLyricsRetriever
         return null;
     }
 
-    private static string? ParseLyricsPlusJson(string json, string artist, int durationSec)
+    private static readonly string[] VariantKeywords =
+    {
+        "remix", "bootleg", "vip", "rework", "mashup", "nightcore",
+        "sped up", "speed up", "slowed", "reverb", "acoustic", "live",
+        "instrumental", "karaoke", "cover", "8d", "lofi", "lo-fi",
+        "dj ", " edit", "(edit", "[edit", " mix", "(mix", "[mix"
+    };
+
+    private static bool HasVariantMismatch(string requestedTitle, string candidateTitle)
+    {
+        if (string.IsNullOrWhiteSpace(candidateTitle)) return false;
+        var req = requestedTitle.ToLowerInvariant();
+        var cand = candidateTitle.ToLowerInvariant();
+        foreach (var kw in VariantKeywords)
+        {
+            if (cand.Contains(kw, StringComparison.Ordinal) && !req.Contains(kw, StringComparison.Ordinal))
+                return true;
+        }
+        return false;
+    }
+
+    private static string? ParseLyricsPlusJson(string json, string requestedTitle, string artist, int durationSec)
     {
         using var doc = JsonDocument.Parse(json);
         var root = doc.RootElement;
         if (root.ValueKind != JsonValueKind.Object) return null;
 
-        string source = root.TryGetProperty("metadata", out var meta) && meta.ValueKind == JsonValueKind.Object
-            && meta.TryGetProperty("source", out var srcEl) && srcEl.ValueKind == JsonValueKind.String
-            ? srcEl.GetString() ?? "" : "";
+        string source = "";
+        if (root.TryGetProperty("metadata", out var meta) && meta.ValueKind == JsonValueKind.Object)
+        {
+            if (meta.TryGetProperty("source", out var srcEl) && srcEl.ValueKind == JsonValueKind.String)
+                source = srcEl.GetString() ?? "";
+
+            string metaTitle = meta.TryGetProperty("title", out var mtEl) && mtEl.ValueKind == JsonValueKind.String
+                ? mtEl.GetString() ?? "" : "";
+            string metaArtist = meta.TryGetProperty("artist", out var maEl) && maEl.ValueKind == JsonValueKind.String
+                ? maEl.GetString() ?? "" : "";
+
+            if (HasVariantMismatch(requestedTitle, metaTitle))
+                return null;
+
+            if (!string.IsNullOrWhiteSpace(metaTitle))
+            {
+                double metaDurRaw = GetDouble(meta, "duration");
+                int metaDurSec = metaDurRaw > 10000 ? (int)Math.Round(metaDurRaw / 1000.0) : (int)Math.Round(metaDurRaw);
+                if (durationSec > 0 && metaDurSec > 0 && Math.Abs(metaDurSec - durationSec) > 4)
+                    return null;
+                if (!string.IsNullOrWhiteSpace(artist) && !string.IsNullOrWhiteSpace(metaArtist))
+                {
+                    double score = LyricsMatching.MatchScore(requestedTitle, artist, "", durationSec, metaTitle, metaArtist, "", metaDurSec);
+                    if (score < 0.45)
+                        return null;
+                }
+            }
+        }
 
         if (!root.TryGetProperty("lyrics", out var lyricsArr) || lyricsArr.ValueKind != JsonValueKind.Array)
             return null;
