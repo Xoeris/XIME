@@ -208,8 +208,8 @@ public static class MorphAnimator
         target.RenderTransformOrigin = RelativePoint.Center;
         var (scale, translate) = EnsureTransforms(target);
 
-        if (target.Bounds.Width <= 1 || target.Bounds.Height <= 1)
-            target.UpdateLayout();
+        // Callers often change margin, size or alignment just before opening; measure the resting bounds now.
+        target.UpdateLayout();
 
         var home = ComputeEdgeStart(target, edge);
         LastHome[target] = home;
@@ -424,8 +424,8 @@ public static class MorphAnimator
         target.RenderTransformOrigin = RelativePoint.Center;
         var (scale, translate) = EnsureTransforms(target);
 
-        if (target.Bounds.Width <= 1 || target.Bounds.Height <= 1)
-            target.UpdateLayout();
+        // Callers often change margin, size or alignment just before opening; measure the resting bounds now.
+        target.UpdateLayout();
 
         double startSx, startSy, startTx, startTy, startOp;
         if (hadActive && wasVisible)
@@ -520,8 +520,40 @@ public static class MorphAnimator
             });
     }
 
+    private static readonly HashSet<Control> VisibilityTracked = new();
+
+    /// <summary>
+    /// Forgets a target's open/animating state when something hides it directly (IsVisible = false)
+    /// instead of through MorphClose; otherwise the next open returns early and the panel pops in unanimated.
+    /// </summary>
+    private static void TrackVisibility(Control target)
+    {
+        if (!VisibilityTracked.Add(target))
+            return;
+        target.PropertyChanged += (_, e) =>
+        {
+            if (e.Property != Visual.IsVisibleProperty || e.NewValue is not false)
+                return;
+            OpenEdgeTargets.Remove(target);
+            if (Active.TryGetValue(target, out var state))
+            {
+                state.Cancelled = true;
+                Active.Remove(target);
+                // Leave it at rest so a later direct show is not stuck mid-morph.
+                if (target.RenderTransform is TransformGroup group)
+                    foreach (var child in group.Children)
+                    {
+                        if (child is ScaleTransform st) { st.ScaleX = 1.0; st.ScaleY = 1.0; }
+                        else if (child is TranslateTransform tt) { tt.X = 0.0; tt.Y = 0.0; }
+                    }
+                target.Opacity = 1.0;
+            }
+        };
+    }
+
     private static (ScaleTransform Scale, TranslateTransform Translate) EnsureTransforms(Control target)
     {
+        TrackVisibility(target);
         if (target.RenderTransform is TransformGroup group)
         {
             ScaleTransform? s = null;
