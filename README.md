@@ -1,18 +1,10 @@
 # XIME
 
-Xoeris Interactive Modular Ecosystem: reusable native capabilities, libraries and bindings for applications and engines.
-XIME does not depend on HENGINE.
+XIME (Xoeris Interactive Modular Ecosystem) is the shared library behind Musify, MOVA, Voltrix and the other Xoeris
+apps: music playback, lyrics, UI components, animation, blur and upscaling. It does not depend on HENGINE.
 
-## Layout
-
-| Folder | Holds |
-|---|---|
-| `native/` | Shared C++20: the one implementation (`core`, `media`, `graphics`), shaders and tests |
-| `bindings/` | How other languages reach it: `c` (public C headers), `jni`, `dotnet` |
-| `android/` | Gradle modules: UI and Android-only code, plus the `*.Native` modules that package `native/` |
-| `windows/` | .NET and WPF code for Windows |
-
-Linux and macOS folders are added when there is platform-only code for them.
+The code is C++20 in `native/`, with a C interface so Java (JNI) and .NET (P/Invoke) can call it. Android-only UI
+code lives in Gradle modules under `android/`, and the Windows/.NET code under `windows/`.
 
 ## Playback logic
 
