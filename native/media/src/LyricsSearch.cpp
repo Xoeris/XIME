@@ -254,6 +254,20 @@ namespace XIME::Media::LyricsSearch {
         auto const other = normalize(candidate.titleLower);
         if (title.empty() || other.empty()) return -1;
 
+        // normalize() drops "(... Remix)", so a remix or live cut would otherwise score as the exact title.
+        auto const hasWord = [](View s, View word) {
+            for (size_t at = s.find(word); at != none; at = s.find(word, at + 1)) {
+                size_t const end = at + word.size();
+                bool const startOk = at == 0 || !((s[at - 1] >= u'a' && s[at - 1] <= u'z') || (s[at - 1] >= u'0' && s[at - 1] <= u'9'));
+                bool const endOk = end >= s.size() || !((s[end] >= u'a' && s[end] <= u'z') || (s[end] >= u'0' && s[end] <= u'9'));
+                if (startOk && endOk) return true;
+            }
+            return false;
+        };
+        for (View tag : {u"remix", u"live", u"acoustic", u"instrumental", u"karaoke", u"sped up", u"slowed",
+                         u"nightcore", u"cover", u"demo", u"extended mix", u"club mix", u"rework", u"bootleg"})
+            if (hasWord(candidate.titleLower, tag) && !hasWord(target.titleLower, tag)) return -1;
+
         int score = 0;
         if (title == other) {
             score = 45;
