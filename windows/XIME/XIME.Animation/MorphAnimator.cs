@@ -15,7 +15,8 @@ public enum MorphEdge { Left, Right, Top, Bottom }
 /// </summary>
 public sealed class MorphOptions
 {
-    public static readonly MorphOptions Default = new();
+    /// <summary>Used by every morph that is not given options. An application may replace it once at startup.</summary>
+    public static MorphOptions Default { get; set; } = new();
 
     /// <summary>Spring response time on open in seconds (iOS Control Center ~0.36s).</summary>
     public double OpenResponseSeconds { get; init; } = 0.36;
