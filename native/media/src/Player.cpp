@@ -4,6 +4,7 @@
 
 #include <algorithm>
 #include <chrono>
+#include <cmath>
 
 namespace XIME::Media {
 
@@ -11,6 +12,16 @@ namespace XIME::Media {
         constexpr int kFrameBits = 40; // 2^40 frames is eight months at 48 kHz
         constexpr std::uint64_t kFrameMask = (std::uint64_t{1} << kFrameBits) - 1;
         constexpr std::uint32_t kSerialMask = (1u << (64 - kFrameBits)) - 1;
+
+        // Untouched up to 0.9 (bit-exact for normal volumes); above it, rounds smoothly into 1.0 instead of the
+        // hard clipping that turned loud passages harsh when the volume went over 100 %.
+        inline float softLimit(float x) noexcept {
+            constexpr float knee = 0.9f;
+            float const a = std::fabs(x);
+            if (a <= knee) return x;
+            float const y = knee + (1.0f - knee) * std::tanh((a - knee) / (1.0f - knee));
+            return x < 0.0f ? -y : y;
+        }
     }
 
     Player::Player(std::uint32_t sampleRate) : m_rate(sampleRate), m_blocks(kBlocks) {}
@@ -376,7 +387,7 @@ namespace XIME::Media {
                 for (std::size_t i = 0; i < filled; ++i) {
                     float const gain = m_applied + step * static_cast<float>(i + 1);
                     for (std::size_t k = i * kChannels; k < (i + 1) * kChannels; ++k)
-                        out[k] = std::clamp(out[k] * gain, -1.0f, 1.0f);
+                        out[k] = softLimit(out[k] * gain);
                 }
                 m_applied = volume;
             }

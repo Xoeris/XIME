@@ -99,6 +99,17 @@ namespace XIME::Media {
             }
             av_channel_layout_uninit(&in);
             av_channel_layout_uninit(&out);
+            // Rate changes (44.1 kHz songs on a 48 kHz output) use SoX at very high quality (28-bit precision,
+            // the ear can't tell it from the source). Falls back to FFmpeg's own resampler where soxr is missing.
+            if (ok && inRate != static_cast<int>(rate)) {
+                bool const soxr = av_opt_set_int(resampler, "resampler", SWR_ENGINE_SOXR, 0) >= 0 &&
+                                  av_opt_set_double(resampler, "precision", 28.0, 0) >= 0;
+                if (soxr && swr_init(resampler) >= 0) return true;
+                av_opt_set_int(resampler, "resampler", SWR_ENGINE_SWR, 0);
+                av_opt_set_int(resampler, "filter_size", 64, 0);
+                av_opt_set_int(resampler, "phase_shift", 12, 0);
+                av_opt_set_double(resampler, "cutoff", 0.97, 0);
+            }
             if (ok && swr_init(resampler) >= 0) return true;
             swr_free(&resampler);
             return false;
