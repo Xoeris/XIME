@@ -29,6 +29,7 @@ public class XoerisOnboardingActivity extends Activity {
     public static final String EXTRA_APP_NAME = "xime.onboarding.app_name";
     public static final String EXTRA_LOGIN_ACTIVITY = "xime.onboarding.login_activity";
     public static final String EXTRA_RESTART_ON_R = "xime.onboarding.restart_on_r";
+    public static final String EXTRA_SKIP_AUTH = "xime.onboarding.skip_auth";
 
     private static final int DARK_BACKGROUND = Color.rgb(15, 15, 15);
     private static final int DARK_CARD = Color.rgb(28, 28, 30);
@@ -51,6 +52,7 @@ public class XoerisOnboardingActivity extends Activity {
     private boolean isApex, isFilewave, isMedialux, isYellow;
     private boolean isMova;
     private boolean restartOnR;
+    private boolean skipAuth;
     private PagerLayout pager;
     private LinearLayout infoPanel;
     private LinearLayout topPanel;
@@ -94,6 +96,7 @@ public class XoerisOnboardingActivity extends Activity {
         isMova = !isMusify && !isYellow;
         restartOnR = getIntent().getBooleanExtra(EXTRA_RESTART_ON_R, false)
                 || "mova".equalsIgnoreCase(appName);
+        skipAuth = getIntent().getBooleanExtra(EXTRA_SKIP_AUTH, false);
         accent = isYellow ? hostColor("yellow_primary", Color.rgb(255, 214, 0))
                 : hostColor(isMusify ? "musify_accent" : "mova_accent", ACCENT_FALLBACK);
         backdrop = hostColor(isMusify ? "musify_background" : "mova_background", DARK_BACKGROUND);
@@ -473,7 +476,7 @@ public class XoerisOnboardingActivity extends Activity {
             LinearLayout.LayoutParams dotsP0 = new LinearLayout.LayoutParams(-2, dp(8));
             dotsP0.bottomMargin = dp(18);
             infoPanel.addView(pageDots(page), dotsP0);
-            TextView signIn = text("Already have an account?  Sign in", 13, muted, false);
+            TextView signIn = text(skipAuth ? "Skip" : "Already have an account?  Sign in", 13, muted, false);
             signIn.setOnClickListener(v -> continueToLogin());
             row.addView(signIn, new LinearLayout.LayoutParams(0, -2, 1f));
         } else {

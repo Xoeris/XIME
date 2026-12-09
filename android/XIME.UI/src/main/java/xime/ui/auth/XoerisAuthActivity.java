@@ -364,7 +364,7 @@ public class XoerisAuthActivity extends Activity {
 
     private JSONObject postGoogleCredential(JSONObject body) throws Exception {
         HttpURLConnection c = (HttpURLConnection) new URL(
-                "https://api.xoeris.com/api/database1/google-login").openConnection();
+                "/api/database1/google-login").openConnection();
         c.setRequestMethod("POST");
         c.setConnectTimeout(15000);
         c.setReadTimeout(20000);
@@ -395,7 +395,7 @@ public class XoerisAuthActivity extends Activity {
             String client = appName == null ? "xoeris" : appName.toLowerCase(java.util.Locale.ROOT)
                     .replaceAll("[^a-z0-9_-]", "");
             String redirect = "xoeris-auth://callback";
-            Uri authUri = Uri.parse("https://auth.xoeris.com")
+            Uri authUri = Uri.parse("")
                     .buildUpon().appendQueryParameter("client", client)
                     .appendQueryParameter("provider", provider)
                     .appendQueryParameter("redirect_uri", redirect).build();
@@ -489,7 +489,7 @@ public class XoerisAuthActivity extends Activity {
     }
 
     private JSONObject post(JSONObject body) throws Exception {
-        HttpURLConnection c = (HttpURLConnection) new URL("https://api.xoeris.com/api/database1/login").openConnection();
+        HttpURLConnection c = (HttpURLConnection) new URL("/api/database1/login").openConnection();
         c.setRequestMethod("POST"); c.setConnectTimeout(15000); c.setReadTimeout(20000); c.setDoOutput(true);
         c.setRequestProperty("Content-Type", "application/json");
         try (OutputStream out = c.getOutputStream()) { out.write(body.toString().getBytes(StandardCharsets.UTF_8)); }
