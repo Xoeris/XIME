@@ -75,17 +75,40 @@ public class BlurLayout extends Layout {
     private final Paint fallbackBrightShadePaint = new Paint(Paint.ANTI_ALIAS_FLAG);
     private int fallbackBrightShadeAlpha;
     private RuntimeShader brightBackdropRuntimeShader;
+    /**
+     * Tone of the blurred backdrop. Glass (crystal == 0) only dims bright pixels. Crystal follows the Voltrix
+     * compositor's Liquid Glass body: UIVibrancy saturation, a faint sky sheen and the auto-darken, which averages the
+     * brightness over a wide 3x3 neighbourhood (so text under the glass does not mottle it) and ramps in
+     * continuously above 0.55, so a near-white backdrop never turns the light text on the panel unreadable.
+     */
     private static final String BRIGHT_BACKDROP_TONE_SHADER =
             "uniform shader content;" +
             "uniform float darken;" +
+            "uniform float crystal;" +
+            "uniform float reach;" +
             "half4 main(float2 p) {" +
             "  half4 c = content.eval(p);" +
+            "  if (crystal > 0.5) {" +
+            "    half l = dot(c.rgb, half3(0.299, 0.587, 0.114));" +
+            "    c.rgb = mix(half3(l), c.rgb, 1.32);" +
+            "    c.rgb = mix(c.rgb, half3(0.94, 0.97, 1.0), 0.045) + half3(0.02);" +
+            "    float around = 0.0;" +
+            "    for (int i = -1; i <= 1; i++) {" +
+            "      for (int j = -1; j <= 1; j++) {" +
+            "        around += dot(content.eval(p + float2(float(i), float(j)) * reach).rgb, half3(0.299, 0.587, 0.114));" +
+            "      }" +
+            "    }" +
+            "    c.rgb *= 1.0 - 0.62 * smoothstep(0.55, 0.95, around / 9.0);" +
+            "    return c;" +
+            "  }" +
             "  half y = dot(c.rgb, half3(0.2126, 0.7152, 0.0722));" +
             "  half t = clamp((y - 0.52) / 0.48, 0.0, 1.0);" +
             "  half curve = t * t * (3.0 - 2.0 * t);" +
             "  c.rgb *= 1.0 - darken * curve;" +
             "  return c;" +
             "}";
+    /** Voltrix Crystal bevel: bright key light top-left and a glossy rim glow bottom-right, so every edge shines. */
+    private final RimShader crystalRimShader = new RimShader().setLightProfile(1.0f, 0.80f, 0.65f, 0.75f);
     private final RimShader rimShader = new RimShader().setLightProfile(0.50f, 0.35f, 0.15f, 0.05f);
     /** The corner profile is kept for the existing public setBevelProfile API. */
     private float bevelTopLeft = 0.50f;
@@ -142,6 +165,7 @@ public class BlurLayout extends Layout {
     private int backdropHeight;
     private float backdropRadius = -1f;
     private float backdropDarken = -1f;
+    private float backdropCrystal = -1f;
 
     private final ViewTreeObserver.OnPreDrawListener preDrawListener = new ViewTreeObserver.OnPreDrawListener() {
         @Override
@@ -460,6 +484,9 @@ public class BlurLayout extends Layout {
                         brightBackdropRuntimeShader.setInputShader("content", this.blurShader);
                         brightBackdropRuntimeShader.setFloatUniform(
                                 "darken", themeToApply == LegacyBlur.ThemeMode.LIGHT ? 0.005f : 0.20f);
+                        brightBackdropRuntimeShader.setFloatUniform("crystal", composite ? 1f : 0f);
+                        // The bitmap shader is stretched to the panel, so its pixels are panel pixels.
+                        brightBackdropRuntimeShader.setFloatUniform("reach", 28f);
                         brightBackdropTonePaint.setShader(brightBackdropRuntimeShader);
                         canvas.drawPath(this.clipPath, brightBackdropTonePaint);
                     } else {
@@ -490,6 +517,11 @@ public class BlurLayout extends Layout {
      * <p>The answer is cached, because the setting is read on every frame and
      * the panels are redrawn on every frame.
      */
+    /** Crystal is Liquid Glass: it blurs less than matte Glass, so the backdrop still reads through the lens. */
+    private float crystalBlurScale() {
+        return isCrystalStyle() ? 0.15f : 1f;
+    }
+
     private boolean isCrystalStyle() {
         if (this.crystalStyle == null) {
             this.crystalStyle = (this.blurManager == null)
@@ -500,6 +532,16 @@ public class BlurLayout extends Layout {
 
     /** The flat wash that sits between the backdrop and the highlights. */
     private void drawGlassTint(Canvas canvas) {
+        if (isCrystalStyle()) {
+            // Voltrix Crystal has no flat wash: the blurred backdrop carries the panel. Cap the wash so a dialog's
+            // near-opaque tint cannot turn the glass into a dark slab.
+            int color = this.glassTintPaint.getColor();
+            int alpha = Math.min(Color.alpha(color), 0x3A);
+            this.glassTintPaint.setColor(Color.argb(alpha, Color.red(color), Color.green(color), Color.blue(color)));
+            canvas.drawPath(this.clipPath, this.glassTintPaint);
+            this.glassTintPaint.setColor(color);
+            return;
+        }
         canvas.drawPath(this.clipPath, this.glassTintPaint);
     }
 
@@ -578,8 +620,14 @@ public class BlurLayout extends Layout {
         rimCornerRadii[2] = rimCornerRadii[3] = topRightRadius;
         rimCornerRadii[4] = rimCornerRadii[5] = bottomRightRadius;
         rimCornerRadii[6] = rimCornerRadii[7] = bottomLeftRadius;
-        rimShader.draw(canvas, rectF, rimCornerRadii, opacity,
-                getResources().getDisplayMetrics().density);
+        final float density = getResources().getDisplayMetrics().density;
+        if (opacity >= 1f && isCrystalStyle()) {
+            // One pass: the luminous meniscus band and the thin specular lip of Voltrix's bevel.
+            // The shader caps a pass at 0.95 alpha, so 0.368 peaks at 35% opacity.
+            crystalRimShader.draw(canvas, rectF, rimCornerRadii, 0.368f, density);
+            return;
+        }
+        rimShader.draw(canvas, rectF, rimCornerRadii, opacity, density);
     }
 
     public void refreshBlur() {
@@ -670,7 +718,7 @@ public class BlurLayout extends Layout {
             // that already-warped result). That double-application is what was producing the
             // broken/garbled Aura render. Just blur the raw pixels here for both paths; the
             // draw() call in onDraw() owns compositing, exactly once.
-            int rawRadius = (int) (this.blurRadius * 2.8f);
+            int rawRadius = (int) (this.blurRadius * 2.8f * crystalBlurScale());
             // The radius is applied to the downscaled capture, so it has to
             // follow the capture scale. Without this a low end device, which
             // captures at 0.15 instead of 0.25, would spread the same radius
@@ -740,14 +788,19 @@ public class BlurLayout extends Layout {
         backdropNode.setPosition(0, 0, bw, bh);
 
         // 0.7 gives the Gaussian about the same spread as the stack blur of the bitmap path.
-        float radius = Math.max(1f, blurRadius * 2.8f * (captureScale / CAPTURE_SCALE_BASE) * 0.7f);
+        float radius = Math.max(1f, blurRadius * 2.8f * (captureScale / CAPTURE_SCALE_BASE) * 0.7f * crystalBlurScale());
         float darken = activeTheme == LegacyBlur.ThemeMode.LIGHT ? 0.005f : 0.20f;
-        if (radius != backdropRadius || darken != backdropDarken) {
+        float crystalFlag = isCrystalStyle() ? 1f : 0f;
+        if (radius != backdropRadius || darken != backdropDarken || crystalFlag != backdropCrystal) {
+            backdropCrystal = crystalFlag;
             backdropRadius = radius;
             backdropDarken = darken;
             RenderEffect effect = RenderEffect.createBlurEffect(radius, radius, Shader.TileMode.CLAMP);
             if (Build.VERSION.SDK_INT >= 33 && brightBackdropRuntimeShader != null) {
                 brightBackdropRuntimeShader.setFloatUniform("darken", darken);
+                brightBackdropRuntimeShader.setFloatUniform("crystal", crystalFlag);
+                // 28 panel pixels, expressed in the capture's pixels.
+                brightBackdropRuntimeShader.setFloatUniform("reach", 28f * captureScale);
                 effect = RenderEffect.createChainEffect(RenderEffect.createRuntimeShaderEffect(
                         brightBackdropRuntimeShader, "content"), effect);
             }
