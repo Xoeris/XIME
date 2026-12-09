@@ -188,6 +188,185 @@ Backends and limits:
   moving-square test NGFG's frame at t = 0.5 sits at x = 30.2 between inputs at 23.5 and 31.5, not at the midpoint.
 - The Windows build of the graphics code is untried.
 
+## Architecture and flows
+
+The diagrams follow `native/media`, `native/graphics`, `native/blur`, `native/files` and `bindings/c`. The managed and Android trees are thin layers over the same C++.
+
+### Layers
+
+```mermaid
+flowchart TD
+    subgraph Apps["Applications"]
+        A1["Android apps, Java"]
+        A2["Desktop apps, .NET"]
+        A3["Rust and C callers"]
+    end
+    A1 --> JNI["bindings/jni"]
+    A2 --> PI["bindings/dotnet, P/Invoke"]
+    A3 --> RS["bindings/rust"]
+    JNI --> ABI["C ABI: bindings/c/include/XIME, opaque handles, xime_status"]
+    PI --> ABI
+    RS --> ABI
+    ABI --> Media["native/media: Player, Transport, Queue, TrackMatch, Lyrics, Id3, Ttml, Swipe"]
+    ABI --> Gfx["native/graphics: RHI Device, Glass, NGPER, NGFG"]
+    ABI --> Blur["native/blur: stack blur"]
+    ABI --> Files["native/files: checksums, split, XENC1, list export"]
+    ABI --> Core["native/core"]
+    Media --> Dec["Decoder: FFmpeg on desktop, system codecs on Android, miniaudio fallback"]
+    Media --> Out["AudioOutput: miniaudio on desktop, Java AudioTrack on Android"]
+    Gfx --> GLES["OpenGL ES backend"]
+    Gfx --> VK["Vulkan backend"]
+```
+
+### Player threads
+
+```mermaid
+sequenceDiagram
+    participant App as Application thread
+    participant D as Decode thread, pump
+    participant R as Ring of decoded blocks
+    participant Dev as Device callback, render
+    App->>D: load, setNext, play, seek, setCrossfade
+    loop while the ring is not full and less than the read-ahead is queued
+        D->>D: decode the next block, mix the crossfade tail into it
+        D->>R: write block, release store
+    end
+    Dev->>R: render copies blocks into the output
+    Note over Dev: never blocks, never allocates, counts underruns
+    Dev->>Dev: apply the volume ramp and the fade gain
+    Dev-->>App: position, state and underrun count through snapshot
+    alt block marked end
+        Dev->>Dev: set ended, move on to the next track
+    end
+```
+
+Blocks carry an epoch, so a seek or a new load makes the device skip the stale blocks instead of playing them.
+
+### Transport: next, previous and automatic advance
+
+```mermaid
+flowchart TD
+    N["next(manual)"] --> R{"Repeat One and not manual?"}
+    R -->|yes| Same["Stay on the same track"]
+    R -->|no| S{"Shuffle on?"}
+    S -->|no| L{"Is there a next index?"}
+    L -->|yes| Go["change(index)"]
+    L -->|no| W{"Repeat All, or manual?"}
+    W -->|yes| First["Go to index 0"]
+    W -->|no| Stop["stop"]
+    S -->|yes| U["Pick randomly among tracks not in the history"]
+    U --> E{"Any left?"}
+    E -->|yes| Go
+    E -->|no| E2{"Repeat None and not manual?"}
+    E2 -->|yes| Stop
+    E2 -->|no| Clear["Clear the history, pick again but not the current one"]
+    Clear --> Go
+    Go --> F{"Playing and half the crossfade above 0?"}
+    F -->|yes| Fo["Pause, fade out, then start the new track due after the drain"]
+    F -->|no| Now["Start the new track now"]
+    P["previous"] --> P1{"Position past the restart threshold?"}
+    P1 -->|yes| Rs["Seek to 0 and play"]
+    P1 -->|no| P2{"Shuffle with history?"}
+    P2 -->|yes| H["Pop the last track from the history"]
+    P2 -->|no| Pr["Index minus 1, wrapping to the last"]
+    H --> Go
+    Pr --> Go
+```
+
+`tick` runs from the application's timer. It calls `next` when the player reports Ended, and starts the change early when the time left is at most half the crossfade.
+
+### Queue
+
+```mermaid
+flowchart LR
+    O["Original order"] --> Q["Queue"]
+    P["Playing order"] --> Q
+    Q --> Sh["Shuffle on: playing order is a shuffle of the original"]
+    Q --> Rm["remove: changes the playing order only"]
+    Sh --> Back["Shuffle off again: removed tracks come back from the original order"]
+    Q --> M["TrackMatch.findBestMatch by lowercased title and artist, after a library change"]
+```
+
+### Lyrics
+
+```mermaid
+flowchart TD
+    A["Lyrics text"] --> B{"Format?"}
+    B -->|"plain"| P1["Plain lines"]
+    B -->|"LRC"| P2["Timed lines"]
+    B -->|"word-timed LRC"| P3["Timed words"]
+    B -->|"TTML"| P4["Own small XML parser, then timed words"]
+    ID3["ID3 tag in an audio file"] --> E["Id3: read embedded lyrics, also UTF-16 after a description"]
+    E --> B
+    C["Search results from the app's network providers"] --> S["LyricsSearch: clean, matchScore, durationReasonable, isWordTimed"]
+    S --> Best["Best validated candidate"]
+    NE["NetEase karaoke lyrics"] --> Cv["Convert to word-timed LRC"]
+```
+
+The network providers stay in the apps. XIME only ranks and validates what they return.
+
+### Glass blur
+
+```mermaid
+flowchart TD
+    Src["Source image behind the panel"] --> D1["Downsample pass 1"]
+    D1 --> D2["Downsample passes up to 6, starting at 0.1 to 1.0 of the size"]
+    D2 --> U1["Upsample passes, the same count"]
+    U1 --> C["Composite: tint, saturation, brightness, grain, optional rim, rounded rectangle by signed distance"]
+    C --> Out["Output image"]
+```
+
+### NGPER upscaling and NGFG frame generation
+
+```mermaid
+flowchart TD
+    subgraph UP["NGPER, per rendered frame"]
+        I["Low-resolution frame and history"] --> S1["downsample, motion, edge, geometry, texture, detail"]
+        S1 --> S2["accumulate, with a Karis luma weight against flicker"]
+        S2 --> S3["reconstruct, guided by a structure tensor"]
+        S3 --> S4["upscale, then enhance: edge-adaptive Lanczos with a ringing clamp, micro-detail on flat areas"]
+        Cut["Scene cut"] --> Rh["resetHistory"]
+    end
+    subgraph FG["NGFG, between two real frames at phase t"]
+        F1["Frame A and frame B"] --> O1["Optical flow at a fraction of the resolution, motion shader"]
+        O1 --> O2["Forward and backward flow compared"]
+        O2 --> O3{"Pixels disagree, or low confidence?"}
+        O3 -->|yes| Bl["Conservative blend instead of a warp"]
+        O3 -->|no| Wp["Warp and interpolate, ghosting term damps large colour differences"]
+    end
+```
+
+### Frame pacing decision
+
+```mermaid
+flowchart TD
+    A["Real frame presented"] --> B["Smooth frame time and jitter, exponential average"]
+    B --> C["Real fps and added latency, half a frame time"]
+    C --> D{"Multiplier is 1, or latency over budget, or fps under the minimum, or already near the refresh rate?"}
+    D -->|yes| N["Do not generate, display the real frames"]
+    D -->|no| E["Extra frames wanted: multiplier minus 1, capped by how many fit in the refresh rate"]
+    E --> G["Schedule the generated frames evenly inside the real frame interval"]
+```
+
+### File tools
+
+```mermaid
+flowchart TD
+    F["File"] --> CS["Checksums: MD5, SHA-1, SHA-256 and CRC32 in one pass of 64 KiB reads"]
+    F --> SP["Split into name.001 ... name.999"]
+    SP --> J["Join: any missing part fails and removes the partial output"]
+    F --> En["XENC1: salt, nonce prefix, 1 MiB chunks, AES-256-GCM, key from PBKDF2-HMAC-SHA256 with 210,000 rounds"]
+    En --> Last["Last chunk carries extra data that marks it as last, so truncation is detected"]
+```
+
+### How an app uses it
+
+```mermaid
+flowchart LR
+    U1["Music player"] --> M1["Create player and transport, set the crossfade"] --> M2["Load tracks into the queue"] --> M3["Call tick on a timer, the device callback calls render"] --> M4["Parse lyrics for the current track"]
+    U2["Panel or game"] --> G1["Create a device on OpenGL ES or Vulkan"] --> G2["Create Glass, an upscaler or a frame generator"] --> G3["Run it each frame"]
+```
+
 ## C ABI
 
 Only what `bindings/c/include/XIME/*.h` declares is stable ABI, and until 1.0 a minor bump may still break it. Rules:
