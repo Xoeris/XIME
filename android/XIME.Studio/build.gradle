@@ -1,0 +1,40 @@
+plugins {
+    alias(libs.plugins.android.library)
+}
+
+// Timeline export, preview audio and voiceover recording on MediaCodec. The PCM work is HLIB.Audio.
+def hlib = "../../../HLIB"
+
+android {
+    namespace 'xime.studio'
+    compileSdk 37
+
+    defaultConfig {
+        minSdk 24
+        consumerProguardFiles "consumer-rules.pro"
+        externalNativeBuild {
+            cmake {
+                arguments "-DHLIB_BUILD_TESTS=OFF", "-DHLIB_BUILD_ENGINE=OFF", "-DHLIB_BUILD_CODEEDITOR=OFF",
+                        "-DHLIB_BUILD_IMAGING=OFF", "-DHLIB_BUILD_AUDIO=ON", "-DANDROID_STL=c++_static"
+                targets "hlib_audio_jni"
+            }
+        }
+    }
+
+    externalNativeBuild {
+        cmake {
+            path "${hlib}/CMakeLists.txt"
+        }
+    }
+
+    sourceSets {
+        main {
+            java.srcDirs += "${hlib}/bindings/jni/java"
+        }
+    }
+
+    compileOptions {
+        sourceCompatibility JavaVersion.VERSION_11
+        targetCompatibility JavaVersion.VERSION_11
+    }
+}

@@ -1,0 +1,425 @@
+package xime.studio;
+
+import android.content.Context;
+import android.media.MediaCodec;
+import android.media.MediaCodecInfo;
+import android.media.MediaExtractor;
+import android.media.MediaFormat;
+import android.media.MediaMetadataRetriever;
+import android.media.MediaMuxer;
+import android.os.Build;
+import android.view.Surface;
+
+import java.io.BufferedInputStream;
+import java.io.BufferedOutputStream;
+import java.io.DataInputStream;
+import java.io.DataOutputStream;
+import java.io.File;
+import java.io.FileInputStream;
+import java.io.FileOutputStream;
+import java.io.IOException;
+import java.nio.ByteBuffer;
+import java.nio.ByteOrder;
+import java.util.ArrayList;
+import java.util.List;
+import java.util.concurrent.CancellationException;
+import java.util.concurrent.atomic.AtomicBoolean;
+
+import hlib.audio.HlibAudio;
+
+/**
+ * Renders a timeline to an H.264/AAC MP4 with MediaCodec: video segments back to back, their own sound and any added
+ * audio segments mixed together. {@link #export} blocks, so call it from a worker thread.
+ */
+public final class TimelineExporter {
+
+    public static final class Options {
+        public int width = 1920;
+        public int height = 1080;
+        public int frameRate = 30;
+        public int videoBitRate = 12_000_000;
+        public int audioBitRate = 192_000;
+    }
+
+    public interface Progress {
+        /** @param fraction 0..1 */
+        void onProgress(float fraction);
+    }
+
+    private static final long TIMEOUT_US = 10_000;
+    private static final float AUDIO_SHARE = 0.1f;
+
+    private final Context context;
+
+    public TimelineExporter(Context context) {
+        this.context = context.getApplicationContext();
+    }
+
+    /**
+     * Writes {@code output}. The export is as long as the video segments; audio past the end is cut off. Throws
+     * {@link CancellationException} when {@code cancelled} becomes true. On any failure the file is deleted.
+     */
+    public void export(List<VideoSegment> video, List<AudioSegment> audio, File output, Options options,
+                       Progress progress, AtomicBoolean cancelled) throws IOException {
+        if (video.isEmpty()) throw new IllegalArgumentException("Nothing to export");
+        long totalMs = 0;
+        List<AudioSegment> sound = new ArrayList<>(audio);
+        for (VideoSegment v : video) {
+            sound.add(new AudioSegment(v.uri, totalMs, v.sourceInMs, v.durationMs, v.volume));
+            totalMs += v.durationMs;
+        }
+
+        File audioFile = File.createTempFile("xime-audio", ".bin", output.getParentFile());
+        boolean ok = false;
+        try {
+            // MediaMuxer needs every track's format before it starts, so the sound is encoded first and set aside.
+            MediaFormat audioFormat = encodeAudio(sound, totalMs, audioFile, options, progress, cancelled);
+            encodeVideo(video, totalMs, audioFile, audioFormat, output, options, progress, cancelled);
+            ok = true;
+        } finally {
+            //noinspection ResultOfMethodCallIgnored
+            audioFile.delete();
+            if (!ok) {
+                //noinspection ResultOfMethodCallIgnored
+                output.delete();
+            }
+        }
+    }
+
+    // ---- audio -----------------------------------------------------------------------------------------------------
+
+    private MediaFormat encodeAudio(List<AudioSegment> segments, long totalMs, File into, Options options,
+                                    Progress progress, AtomicBoolean cancelled) throws IOException {
+        MediaFormat format = MediaFormat.createAudioFormat(MediaFormat.MIMETYPE_AUDIO_AAC, HlibAudio.MIX_RATE,
+                HlibAudio.MIX_CHANNELS);
+        format.setInteger(MediaFormat.KEY_AAC_PROFILE, MediaCodecInfo.CodecProfileLevel.AACObjectLC);
+        format.setInteger(MediaFormat.KEY_BIT_RATE, options.audioBitRate);
+        format.setInteger(MediaFormat.KEY_MAX_INPUT_SIZE, TimelineMixer.BLOCK_SAMPLES * 2);
+        MediaCodec encoder = MediaCodec.createEncoderByType(MediaFormat.MIMETYPE_AUDIO_AAC);
+        MediaFormat result = null;
+        try (TimelineMixer mixer = new TimelineMixer(context, segments, 0);
+             DataOutputStream out = new DataOutputStream(new BufferedOutputStream(new FileOutputStream(into)))) {
+            encoder.configure(format, null, null, MediaCodec.CONFIGURE_FLAG_ENCODE);
+            encoder.start();
+            MediaCodec.BufferInfo info = new MediaCodec.BufferInfo();
+            short[] block = new short[TimelineMixer.BLOCK_SAMPLES];
+            long totalFrames = TimelineMixer.frames(totalMs);
+            boolean inputDone = false;
+            while (true) {
+                checkCancelled(cancelled);
+                if (!inputDone) {
+                    int in = encoder.dequeueInputBuffer(TIMEOUT_US);
+                    if (in >= 0) {
+                        long at = mixer.position();
+                        long pts = at * 1_000_000L / HlibAudio.MIX_RATE;
+                        if (at >= totalFrames) {
+                            encoder.queueInputBuffer(in, 0, 0, pts, MediaCodec.BUFFER_FLAG_END_OF_STREAM);
+                            inputDone = true;
+                        } else {
+                            mixer.nextBlock(block);
+                            ByteBuffer buffer = encoder.getInputBuffer(in);
+                            buffer.clear();
+                            buffer.order(ByteOrder.nativeOrder()).asShortBuffer().put(block);
+                            encoder.queueInputBuffer(in, 0, block.length * 2, pts, 0);
+                            progress.onProgress(AUDIO_SHARE * Math.min(1f, (float) at / Math.max(1, totalFrames)));
+                        }
+                    }
+                }
+                int index = encoder.dequeueOutputBuffer(info, TIMEOUT_US);
+                if (index == MediaCodec.INFO_OUTPUT_FORMAT_CHANGED) {
+                    result = encoder.getOutputFormat();
+                } else if (index >= 0) {
+                    if ((info.flags & MediaCodec.BUFFER_FLAG_CODEC_CONFIG) == 0 && info.size > 0) {
+                        ByteBuffer buffer = encoder.getOutputBuffer(index);
+                        byte[] data = new byte[info.size];
+                        buffer.position(info.offset);
+                        buffer.get(data);
+                        out.writeLong(info.presentationTimeUs);
+                        out.writeInt(info.flags & ~MediaCodec.BUFFER_FLAG_END_OF_STREAM);
+                        out.writeInt(data.length);
+                        out.write(data);
+                    }
+                    encoder.releaseOutputBuffer(index, false);
+                    if ((info.flags & MediaCodec.BUFFER_FLAG_END_OF_STREAM) != 0) break;
+                }
+            }
+        } finally {
+            encoder.release();
+        }
+        if (result == null) throw new IOException("The audio encoder produced no output");
+        return result;
+    }
+
+    /** Feeds the set-aside AAC packets to the muxer in step with the video. */
+    private static final class AudioPackets implements AutoCloseable {
+        private final DataInputStream in;
+        private final MediaCodec.BufferInfo info = new MediaCodec.BufferInfo();
+        private byte[] next;
+
+        AudioPackets(File file) throws IOException {
+            in = new DataInputStream(new BufferedInputStream(new FileInputStream(file)));
+            advance();
+        }
+
+        private void advance() throws IOException {
+            if (in.available() <= 0) {
+                next = null;
+                return;
+            }
+            long pts = in.readLong();
+            int flags = in.readInt();
+            byte[] data = new byte[in.readInt()];
+            in.readFully(data);
+            info.set(0, data.length, pts, flags);
+            next = data;
+        }
+
+        void writeUpTo(long timeUs, MediaMuxer muxer, int track) throws IOException {
+            while (next != null && info.presentationTimeUs <= timeUs) {
+                muxer.writeSampleData(track, ByteBuffer.wrap(next), info);
+                advance();
+            }
+        }
+
+        @Override
+        public void close() throws IOException {
+            in.close();
+        }
+    }
+
+    // ---- video -----------------------------------------------------------------------------------------------------
+
+    private static final class Output {
+        MediaCodec encoder;
+        MediaMuxer muxer;
+        AudioPackets audio;
+        MediaFormat audioFormat;
+        int videoTrack = -1;
+        int audioTrack = -1;
+        final MediaCodec.BufferInfo info = new MediaCodec.BufferInfo();
+
+        /** Moves whatever the encoder has finished into the file; with {@code toEnd}, waits for its last frame. */
+        void drain(boolean toEnd, AtomicBoolean cancelled) throws IOException {
+            int idle = 0;
+            while (true) {
+                int index = encoder.dequeueOutputBuffer(info, toEnd ? TIMEOUT_US : 0);
+                if (index == MediaCodec.INFO_TRY_AGAIN_LATER) {
+                    if (!toEnd) return;
+                    checkCancelled(cancelled);
+                    if (++idle > 500) throw new IOException("The video encoder did not finish");
+                    continue;
+                }
+                idle = 0;
+                if (index == MediaCodec.INFO_OUTPUT_FORMAT_CHANGED) {
+                    videoTrack = muxer.addTrack(encoder.getOutputFormat());
+                    audioTrack = muxer.addTrack(audioFormat);
+                    muxer.start();
+                } else if (index >= 0) {
+                    if ((info.flags & MediaCodec.BUFFER_FLAG_CODEC_CONFIG) == 0 && info.size > 0) {
+                        muxer.writeSampleData(videoTrack, encoder.getOutputBuffer(index), info);
+                        audio.writeUpTo(info.presentationTimeUs, muxer, audioTrack);
+                    }
+                    encoder.releaseOutputBuffer(index, false);
+                    if ((info.flags & MediaCodec.BUFFER_FLAG_END_OF_STREAM) != 0) return;
+                }
+            }
+        }
+    }
+
+    private void encodeVideo(List<VideoSegment> segments, long totalMs, File audioFile, MediaFormat audioFormat,
+                             File output, Options o, Progress progress, AtomicBoolean cancelled) throws IOException {
+        MediaFormat format = MediaFormat.createVideoFormat(MediaFormat.MIMETYPE_VIDEO_AVC, o.width, o.height);
+        format.setInteger(MediaFormat.KEY_COLOR_FORMAT, MediaCodecInfo.CodecCapabilities.COLOR_FormatSurface);
+        format.setInteger(MediaFormat.KEY_BIT_RATE, o.videoBitRate);
+        format.setInteger(MediaFormat.KEY_FRAME_RATE, o.frameRate);
+        format.setInteger(MediaFormat.KEY_I_FRAME_INTERVAL, 1);
+        format.setInteger(MediaFormat.KEY_COLOR_STANDARD, MediaFormat.COLOR_STANDARD_BT709);
+        format.setInteger(MediaFormat.KEY_COLOR_RANGE, MediaFormat.COLOR_RANGE_LIMITED);
+        format.setInteger(MediaFormat.KEY_COLOR_TRANSFER, MediaFormat.COLOR_TRANSFER_SDR_VIDEO);
+
+        Output out = new Output();
+        Surface input = null;
+        FrameRenderer renderer = null;
+        out.audioFormat = audioFormat;
+        try {
+            out.encoder = MediaCodec.createEncoderByType(MediaFormat.MIMETYPE_VIDEO_AVC);
+            out.encoder.configure(format, null, null, MediaCodec.CONFIGURE_FLAG_ENCODE);
+            input = out.encoder.createInputSurface();
+            out.encoder.start();
+            out.muxer = new MediaMuxer(output.getAbsolutePath(), MediaMuxer.OutputFormat.MUXER_OUTPUT_MPEG_4);
+            out.audio = new AudioPackets(audioFile);
+            renderer = new FrameRenderer(input, o.width, o.height);
+
+            long totalFrames = Math.max(1, totalMs * o.frameRate / 1000);
+            long frame = 0;
+            long segmentStartMs = 0;
+            for (VideoSegment segment : segments) {
+                long segmentEndMs = segmentStartMs + segment.durationMs;
+                try (ClipFrames clip = new ClipFrames(segment, renderer)) {
+                    for (; frame < totalFrames && frame * 1000 / o.frameRate < segmentEndMs; frame++) {
+                        checkCancelled(cancelled);
+                        long timelineUs = frame * 1_000_000L / o.frameRate;
+                        long sourceUs = (segment.sourceInMs - segmentStartMs) * 1000 + timelineUs;
+                        clip.advanceTo(sourceUs, 1_000_000L / o.frameRate);
+                        renderer.draw(clip.hasFrame, clip.width, clip.height, clip.rotation, timelineUs);
+                        out.drain(false, cancelled);
+                        progress.onProgress(AUDIO_SHARE + (1 - AUDIO_SHARE) * frame / totalFrames);
+                    }
+                }
+                segmentStartMs = segmentEndMs;
+            }
+            out.encoder.signalEndOfInputStream();
+            out.drain(true, cancelled);
+            out.audio.writeUpTo(Long.MAX_VALUE, out.muxer, out.audioTrack);
+            out.muxer.stop();
+            progress.onProgress(1f);
+        } finally {
+            if (renderer != null) renderer.close();
+            if (input != null) input.release();
+            if (out.encoder != null) out.encoder.release();
+            if (out.muxer != null) out.muxer.release();
+            if (out.audio != null) out.audio.close();
+        }
+    }
+
+    /** Decodes one segment and keeps the renderer's texture on the frame that belongs to the asked source time. */
+    private final class ClipFrames implements AutoCloseable {
+        private final MediaExtractor extractor = new MediaExtractor();
+        private final MediaCodec.BufferInfo info = new MediaCodec.BufferInfo();
+        private final FrameRenderer renderer;
+        private MediaCodec decoder;
+        private boolean inputDone;
+        private boolean outputDone;
+        /** A decoded frame that is not due yet, or -1. */
+        private int pending = -1;
+        private long pendingUs;
+
+        boolean hasFrame;
+        final int width;
+        final int height;
+        final int rotation;
+
+        ClipFrames(VideoSegment segment, FrameRenderer renderer) throws IOException {
+            this.renderer = renderer;
+            int degrees = 0;
+            try (MetadataReader meta = new MetadataReader()) {
+                meta.retriever.setDataSource(context, segment.uri);
+                String value = meta.retriever.extractMetadata(MediaMetadataRetriever.METADATA_KEY_VIDEO_ROTATION);
+                if (value != null) degrees = Integer.parseInt(value);
+            }
+            rotation = ((degrees % 360) + 360) % 360;
+            try {
+                extractor.setDataSource(context, segment.uri, null);
+                MediaFormat format = null;
+                for (int i = 0; i < extractor.getTrackCount(); i++) {
+                    MediaFormat f = extractor.getTrackFormat(i);
+                    String mime = f.getString(MediaFormat.KEY_MIME);
+                    if (mime != null && mime.startsWith("video/")) {
+                        extractor.selectTrack(i);
+                        format = f;
+                        break;
+                    }
+                }
+                if (format == null) throw new IOException("No video track in " + segment.uri);
+                width = format.getInteger(MediaFormat.KEY_WIDTH);
+                height = format.getInteger(MediaFormat.KEY_HEIGHT);
+                extractor.seekTo(segment.sourceInMs * 1000, MediaExtractor.SEEK_TO_PREVIOUS_SYNC);
+                // The renderer turns frames upright itself.
+                format.setInteger("rotation-degrees", 0);
+                // A file that does not say what its colors are is video range; some decoders assume full range and
+                // the picture comes out washed out.
+                if (!format.containsKey(MediaFormat.KEY_COLOR_RANGE)) {
+                    format.setInteger(MediaFormat.KEY_COLOR_RANGE, MediaFormat.COLOR_RANGE_LIMITED);
+                    format.setInteger(MediaFormat.KEY_COLOR_STANDARD, height >= 720
+                            ? MediaFormat.COLOR_STANDARD_BT709 : MediaFormat.COLOR_STANDARD_BT601_NTSC);
+                    format.setInteger(MediaFormat.KEY_COLOR_TRANSFER, MediaFormat.COLOR_TRANSFER_SDR_VIDEO);
+                }
+                // Phones record HDR; ask for it to be tone-mapped, since the export is SDR.
+                if (Build.VERSION.SDK_INT >= 31 && isHdr(format)) {
+                    format.setInteger(MediaFormat.KEY_COLOR_TRANSFER_REQUEST, MediaFormat.COLOR_TRANSFER_SDR_VIDEO);
+                }
+                decoder = MediaCodec.createDecoderByType(format.getString(MediaFormat.KEY_MIME));
+                decoder.configure(format, renderer.newDecoderSurface(), null, 0);
+                decoder.start();
+            } catch (IOException | RuntimeException e) {
+                close();
+                throw e;
+            }
+        }
+
+        /** Shows the latest frame at or before {@code timeUs}; frames more than one interval old are skipped. */
+        void advanceTo(long timeUs, long intervalUs) throws IOException {
+            int idle = 0;
+            while (true) {
+                if (pending >= 0) {
+                    if (pendingUs > timeUs && hasFrame) return;
+                    boolean show = pendingUs >= timeUs - intervalUs;
+                    decoder.releaseOutputBuffer(pending, show);
+                    pending = -1;
+                    if (show) {
+                        renderer.latchFrame();
+                        hasFrame = true;
+                        if (pendingUs >= timeUs) return;
+                    }
+                    continue;
+                }
+                if (outputDone) return;
+                if (!inputDone) {
+                    int in = decoder.dequeueInputBuffer(0);
+                    if (in >= 0) {
+                        int size = extractor.readSampleData(decoder.getInputBuffer(in), 0);
+                        if (size < 0) {
+                            decoder.queueInputBuffer(in, 0, 0, 0, MediaCodec.BUFFER_FLAG_END_OF_STREAM);
+                            inputDone = true;
+                        } else {
+                            decoder.queueInputBuffer(in, 0, size, extractor.getSampleTime(), 0);
+                            extractor.advance();
+                        }
+                    }
+                }
+                int index = decoder.dequeueOutputBuffer(info, TIMEOUT_US);
+                if (index >= 0) {
+                    idle = 0;
+                    if ((info.flags & MediaCodec.BUFFER_FLAG_END_OF_STREAM) != 0) outputDone = true;
+                    if (info.size > 0) {
+                        pending = index;
+                        pendingUs = info.presentationTimeUs;
+                    } else {
+                        decoder.releaseOutputBuffer(index, false);
+                    }
+                } else if (++idle > 500) {
+                    throw new IOException("The video decoder stalled");
+                }
+            }
+        }
+
+        @Override
+        public void close() {
+            if (decoder != null) {
+                decoder.release();
+                decoder = null;
+            }
+            extractor.release();
+        }
+    }
+
+    /** MediaMetadataRetriever is only AutoCloseable from API 29. */
+    private static final class MetadataReader implements AutoCloseable {
+        final MediaMetadataRetriever retriever = new MediaMetadataRetriever();
+
+        @Override
+        public void close() throws IOException {
+            retriever.release();
+        }
+    }
+
+    private static boolean isHdr(MediaFormat format) {
+        if (!format.containsKey(MediaFormat.KEY_COLOR_TRANSFER)) return false;
+        int transfer = format.getInteger(MediaFormat.KEY_COLOR_TRANSFER);
+        return transfer == MediaFormat.COLOR_TRANSFER_HLG || transfer == MediaFormat.COLOR_TRANSFER_ST2084;
+    }
+
+    private static void checkCancelled(AtomicBoolean cancelled) {
+        if (cancelled.get()) throw new CancellationException("Export cancelled");
+    }
+}

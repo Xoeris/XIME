@@ -1,0 +1,21 @@
+package xime.studio;
+
+import android.net.Uri;
+
+/** A range of a source's sound (music, voiceover or a video's own audio) placed at a time on the timeline. */
+public final class AudioSegment {
+    public final Uri uri;
+    public final long startMs;
+    public final long sourceInMs;
+    public final long durationMs;
+    /** 0..1 */
+    public final float volume;
+
+    public AudioSegment(Uri uri, long startMs, long sourceInMs, long durationMs, float volume) {
+        this.uri = uri;
+        this.startMs = startMs;
+        this.sourceInMs = sourceInMs;
+        this.durationMs = durationMs;
+        this.volume = volume;
+    }
+}
