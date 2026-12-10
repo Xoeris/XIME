@@ -250,6 +250,8 @@ public class HeaderMenu extends Layout {
         init(context, attrs);
     }
 
+    private boolean titleBetweenSides = false;
+
     private void init(Context context, AttributeSet attrs) {
         mGlassWrapper = new BlurLayout(context, attrs);
         super.addView(mGlassWrapper, new LayoutParams(-1, -1));
@@ -1282,8 +1284,12 @@ public class HeaderMenu extends Layout {
             if (height > 0 && height < dpToPx(40)) height = dpToPx(40);
         }
 
+        // A screen with its title between the sides may put a row of actions on one side.
+        boolean wraps = this.titleBetweenSides && view instanceof ViewGroup
+                && width == ViewGroup.LayoutParams.WRAP_CONTENT;
+
         LinearLayout.LayoutParams lulp = new LinearLayout.LayoutParams(
-                width > 0 ? width : dpToPx(40),
+                wraps ? width : width > 0 ? width : dpToPx(40),
                 height > 0 ? height : dpToPx(40)
         );
         lulp.gravity = android.view.Gravity.CENTER_VERTICAL;
@@ -1354,7 +1360,28 @@ public class HeaderMenu extends Layout {
         titleLp.removeRule(RelativeLayout.END_OF);
         titleLp.removeRule(RelativeLayout.START_OF);
 
+        if (this.titleBetweenSides) {
+            titleLp.leftMargin = dpToPx(4);
+            titleLp.rightMargin = dpToPx(4);
+            titleLp.removeRule(RelativeLayout.CENTER_IN_PARENT);
+            titleLp.addRule(RelativeLayout.CENTER_VERTICAL);
+            titleLp.addRule(RelativeLayout.END_OF, this.startIconsContainer.getId());
+            titleLp.addRule(RelativeLayout.START_OF, this.endIconsContainer.getId());
+            this.smallTitle.setGravity(android.view.Gravity.START | android.view.Gravity.CENTER_VERTICAL);
+        }
+
         this.smallTitle.setLayoutParams(titleLp);
+    }
+
+    /**
+     * Places the title in the room left between the two sides, aligned to the
+     * start, instead of centred on the screen. For a header whose end side holds
+     * a row of actions, which a centred title would run under. Call it before
+     * adding the side views.
+     */
+    public void setTitleBetweenSides(boolean between) {
+        this.titleBetweenSides = between;
+        updateTitleConstraints();
     }
 
     public void setSearchEnabled(boolean enabled) {
