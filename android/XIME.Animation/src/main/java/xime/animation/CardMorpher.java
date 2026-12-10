@@ -765,10 +765,18 @@ public final class CardMorpher {
         state.animator = animator;
         animator.setDuration(Math.max(100L, (long) ((closing ? 420L : state.origin.durationMs)
                 * Math.abs(target - state.progress))));
-        animator.setInterpolator(new PathInterpolator(0.22f, 0.8f, 0.2f, 1f));
+        // Opening springs out of the card, overshoots a little and settles, the
+        // way the Compositor opens a window. Closing keeps the plain ease.
+        final boolean spring = !closing && state.progress <= 0.001f;
+        animator.setInterpolator(spring ? new SpringCurve(SpringCurve.BOUNCY)
+                : closing ? SpringCurve.clamped(SpringCurve.FIRM)
+                : new PathInterpolator(0.22f, 0.8f, 0.2f, 1f));
+        if (closing) animator.setDuration(Math.max(140L, (long) (520L * Math.abs(target - state.progress))));
+        if (spring) animator.setDuration(Math.max(state.origin.durationMs, 560L));
         animator.addUpdateListener(value -> {
-            state.progress = (float) value.getAnimatedValue();
-            state.layer.progress = state.progress;
+            float raw = (float) value.getAnimatedValue();
+            state.progress = Math.min(1f, raw);
+            state.layer.progress = raw;
             state.layer.invalidate();
         });
         animator.addListener(new AnimatorListenerAdapter() {

@@ -1446,8 +1446,7 @@ public class MediaPlayerView extends Layout {
         isAnimating = animate;
         final int generation = ++expandGeneration;
         if (animate) {
-            androidx.transition.Transition transition = xime.animation.LayoutMorpher.createContinuousMorph(300);
-            transition.setInterpolator(new android.view.animation.PathInterpolator(0.25f, 1f, 0.25f, 1f));
+            androidx.transition.Transition transition = xime.animation.LayoutMorpher.createSpringMorph(520, xime.animation.SpringCurve.BOUNCY);
             transition.addListener(new Transition.TransitionListener() {
                 @Override public void onTransitionStart(@NonNull Transition t) {}
                 @Override public void onTransitionEnd(@NonNull Transition t) {
@@ -2043,15 +2042,8 @@ public class MediaPlayerView extends Layout {
         // The same transition every card uses, so opening and closing behave
         // the same way wherever the card is.
         androidx.transition.Transition transition =
-                xime.animation.LayoutMorpher.createContinuousMorph(360);
+                xime.animation.LayoutMorpher.createSpringMorph(520, xime.animation.SpringCurve.BOUNCY);
 
-        // Unified smooth Ease-Out curve matching iOS / HyperOS continuous morphs
-        android.view.animation.Interpolator easeOutInterpolator = new android.view.animation.PathInterpolator(0.25f, 1.0f, 0.25f, 1.0f);
-
-        transition.setDuration(360);
-        transition.setInterpolator(easeOutInterpolator);
-
-        transition.setDuration(360);
         transition.addListener(new Transition.TransitionListener() {
             @Override public void onTransitionStart(@NonNull Transition t) {}
             @Override public void onTransitionEnd(@NonNull Transition t) {
@@ -2617,8 +2609,7 @@ public class MediaPlayerView extends Layout {
             if (glassWrapper != null) glassWrapper.setCornerRadius(dpToPx(20));
             isAnimating = true;
             final int generation = ++expandGeneration;
-            androidx.transition.Transition transition = xime.animation.LayoutMorpher.createContinuousMorph(300);
-            transition.setInterpolator(new android.view.animation.PathInterpolator(0.25f, 1f, 0.25f, 1f));
+            androidx.transition.Transition transition = xime.animation.LayoutMorpher.createSpringMorph(520, xime.animation.SpringCurve.BOUNCY);
             transition.addListener(new Transition.TransitionListener() {
                 @Override public void onTransitionStart(@NonNull Transition t) {}
                 @Override public void onTransitionEnd(@NonNull Transition t) {
@@ -5631,13 +5622,14 @@ public class MediaPlayerView extends Layout {
                     // takes, so turning around halfway does not take as long as
                     // the whole trip.
                     final float remaining = Math.max(0.05f, 1f - morphProgress);
-                    animIn.setDuration(Math.max(120L, (long) (360f * remaining)));
-                    animIn.setInterpolator(new PathInterpolator(0.35f, 0.0f, 0.15f, 1.0f));
+                    animIn.setDuration(Math.max(160L, (long) (580f * remaining)));
+                    animIn.setInterpolator(new xime.animation.SpringCurve(0.7f));
                     activeDismissAnimator = animIn;
 
                     animIn.addUpdateListener(anim -> {
                         float f = (float) anim.getAnimatedValue();
-                        morphProgress = f;
+                        morphProgress = Math.min(1f, f);
+                        // The spring may pass 1 a little; geometry follows it, the radius never goes negative.
                         float rev = 1f - f;
                         // Use the endpoint captured before animation; never chase a moving layout.
                         final Target curT = liveTarget;
@@ -5646,7 +5638,7 @@ public class MediaPlayerView extends Layout {
                         currentBounds.top = Math.round(curT.y * rev);
                         currentBounds.right = Math.round(endW - (endW - (curT.x + curT.w)) * rev);
                         currentBounds.bottom = Math.round(endH - (endH - (curT.y + curT.h)) * rev);
-                        currentCornerRadius = startOverlayRadius * rev;
+                        currentCornerRadius = startOverlayRadius * Math.max(0f, rev);
                         invalidateOutline();
 
                         applyBackgroundMorph(curT, endW, endH, rev);
@@ -7243,13 +7235,13 @@ public class MediaPlayerView extends Layout {
                 // takes, so turning around halfway does not take as long as the
                 // whole trip.
                 final float remaining = Math.max(0.05f, morphProgress);
-                anim.setDuration(Math.max(120L, (long) (360f * remaining)));
-                anim.setInterpolator(new PathInterpolator(0.35f, 0.0f, 0.15f, 1.0f));
+                anim.setDuration(Math.max(160L, (long) (540f * remaining)));
+                anim.setInterpolator(new xime.animation.SpringCurve(0.78f));
                 activeDismissAnimator = anim;
 
                 anim.addUpdateListener(animation -> {
                     final float f = (float) animation.getAnimatedValue();
-                    morphProgress = 1f - f;
+                    morphProgress = Math.max(0f, 1f - f);
                     // Destination geometry remains fixed throughout this morph.
                     final Target t = liveTarget;
 

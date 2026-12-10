@@ -48,6 +48,20 @@ public class LayoutMorpher {
         return set;
     }
 
+    /**
+     * Continuous morph on the Compositor spring: the card overshoots slightly
+     * and settles. Use a duration of about 480-560ms so the spring can finish.
+     */
+    public static Transition createSpringMorph(int duration, float dampingRatio) {
+        Transition t = createContinuousMorph(duration);
+        t.setInterpolator(new SpringCurve(dampingRatio));
+        return t;
+    }
+
+    public static Transition createSpringMorph(int duration) {
+        return createSpringMorph(duration, SpringCurve.BOUNCY);
+    }
+
     public static Transition createMorphTransition() {
         return createMorphTransition(DEFAULT_DURATION);
     }
