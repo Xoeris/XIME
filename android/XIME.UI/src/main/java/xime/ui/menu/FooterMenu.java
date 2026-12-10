@@ -1,5 +1,8 @@
 package xime.ui.menu;
 
+import android.widget.FrameLayout;
+import xime.ui.layout.FlowRow;
+import xime.ui.layout.ReflectLayout;
 import android.app.Activity;
 import android.content.Context;
 import android.content.ContextWrapper;
@@ -137,6 +140,10 @@ public class FooterMenu extends Layout {
     private int selectedItemId = -1;
     private SwipeBloom swipeBloom;
     private MenuType menuType = MenuType.FLOATING_DEFAULT;
+    private boolean swipeOverflow = false;
+    /** The row of items while they scroll sideways, otherwise null. */
+    private LinearLayout swipeRow;
+    private FlowRow swipeScroller;
 
     public enum MenuType {
         FLOATING_DEFAULT(0),
@@ -186,6 +193,7 @@ public class FooterMenu extends Layout {
         this.iconSize = a.getDimensionPixelSize(R.styleable.FooterMenu_xoerisIconSize, dpToPx(24));
         this.isCenteringExclusionEnabled = a.getBoolean(R.styleable.FooterMenu_xoerisCenteringExclusion, false);
         this.menuType = MenuType.fromInt(a.getInt(R.styleable.FooterMenu_xoerisMenuType, 0));
+        this.swipeOverflow = a.getInt(R.styleable.FooterMenu_xoerisOverflow, 0) == 1;
         a.recycle();
         
         applyMenuTypeConfig();
@@ -495,6 +503,9 @@ public class FooterMenu extends Layout {
         // menu it had before still shows what was picked in it.
         this.currentLayer = 0;
         this.pendingLayer = 0;
+        // Another set of items starts from the beginning of the row.
+        this.swipeScroller = null;
+        this.swipeRow = null;
         this.menu.clear();
         if (menuResId != 0) {
             new PopupMenu(getContext(), this).getMenuInflater().inflate(menuResId, this.menu);
@@ -510,8 +521,8 @@ public class FooterMenu extends Layout {
     public void setItemActiveIndicatorColor(ColorStateList color) {
         if (color != null) {
             this.activeColor = color.getDefaultColor();
-            for (int i = 0; i < getChildCount(); i++) {
-                View itemView = getChildAt(i);
+            for (int i = 0; i < itemCount(); i++) {
+                View itemView = itemAt(i);
                 View indicator = itemView.findViewById(R.id.xoeris_indicator);
                 if (indicator != null && (indicator.getBackground() instanceof GradientDrawable)) {
                     ((GradientDrawable) indicator.getBackground()).setColor(this.activeColor);
@@ -545,13 +556,19 @@ public class FooterMenu extends Layout {
 
     public void refresh() {
         if (this.menu != null && this.menu.size() > 0) {
+            // The same items drawn again stay where they were scrolled to.
+            int scrolled = this.swipeScroller != null ? this.swipeScroller.getScrollX() : 0;
+            this.swipeScroller = null;
+            this.swipeRow = null;
             removeAllViews();
             List<MenuItem> visibleItems = getVisibleMenuItems();
 
             // Standard: Use elevator if we have more than 4 items
-            this.hasElevator = visibleItems.size() > 4;
+            this.hasElevator = visibleItems.size() > 4 && !this.swipeOverflow;
 
-            if (!this.hasElevator) {
+            if (this.swipeOverflow && visibleItems.size() > 4) {
+                renderSwipeRow(visibleItems, scrolled);
+            } else if (!this.hasElevator) {
                 for (MenuItem item : visibleItems) {
                     addView(createItemView(item));
                 }
@@ -565,6 +582,47 @@ public class FooterMenu extends Layout {
                 updateSelectionState(false);
             }
         }
+    }
+
+    /** Shows every item past four in one row that scrolls left and right, instead of in elevator pages. */
+    public void setSwipeOverflow(boolean swipe) {
+        if (this.swipeOverflow == swipe) return;
+        this.swipeOverflow = swipe;
+        this.currentLayer = 0;
+        this.pendingLayer = 0;
+        refresh();
+    }
+
+    public boolean isSwipeOverflow() {
+        return this.swipeOverflow;
+    }
+
+    private void renderSwipeRow(List<MenuItem> items, int scrollX) {
+        LinearLayout row = new LinearLayout(getContext());
+        row.setOrientation(LinearLayout.HORIZONTAL);
+        for (MenuItem item : items) {
+            // Items share the width while they fit; past that they keep this size and the row scrolls.
+            row.addView(createItemView(item), new LinearLayout.LayoutParams(dpToPx(72), -1, 1.0f));
+        }
+        FlowRow scroller = new FlowRow(getContext());
+        scroller.setHorizontalScrollBarEnabled(false);
+        scroller.setFillViewport(true);
+        scroller.addView(row, new FrameLayout.LayoutParams(-2, -1));
+        ReflectLayout reflect = new ReflectLayout(getContext());
+        reflect.setOrientation(ReflectLayout.ORIENTATION_HORIZONTAL);
+        reflect.addView(scroller, new FrameLayout.LayoutParams(-1, -1));
+        addView(reflect);
+        this.swipeRow = row;
+        this.swipeScroller = scroller;
+        if (scrollX > 0) scroller.post(() -> scroller.scrollTo(scrollX, 0));
+    }
+
+    private int itemCount() {
+        return this.swipeRow != null ? this.swipeRow.getChildCount() : getChildCount();
+    }
+
+    private View itemAt(int index) {
+        return this.swipeRow != null ? this.swipeRow.getChildAt(index) : getChildAt(index);
     }
 
     /** Return a paged footer to its first menu layer after an MediaPlayerView gesture. */
@@ -1010,7 +1068,7 @@ public class FooterMenu extends Layout {
             }
         }
         
-        if (oldIndex != -1 && newIndex != -1 && this.swipeBloom != null) {
+        if (oldIndex != -1 && newIndex != -1 && this.swipeBloom != null && this.swipeRow == null) {
             int count = getChildCount();
             if (count > 0) {
                 float childWidth = (float) getWidth() / count;
@@ -1054,8 +1112,8 @@ public class FooterMenu extends Layout {
     }
 
     private void updateSelectionState(boolean animate) {
-        for (int i = 0; i < getChildCount(); i++) {
-            View itemView = getChildAt(i);
+        for (int i = 0; i < itemCount(); i++) {
+            View itemView = itemAt(i);
             Object tag = itemView.getTag();
             if (tag instanceof Integer) {
                 boolean isSelected = (Integer) tag == this.selectedItemId;

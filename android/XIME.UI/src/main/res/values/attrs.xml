@@ -93,6 +93,12 @@
     <!-- FooterMenu Navigation Attributes -->
     <declare-styleable name="FooterMenu">
         <attr name="xoerisMenu" format="reference" />
+        <!-- What happens past four items: elevator = pages changed with the middle button,
+             swipe = one row that scrolls left and right. -->
+        <attr name="xoerisOverflow" format="enum">
+            <enum name="elevator" value="0" />
+            <enum name="swipe" value="1" />
+        </attr>
         <attr name="xoerisIconSize" format="dimension" />
         <attr name="xoerisLabelSize" format="dimension" />
         <attr name="xoerisItemIconTint" format="color" />
