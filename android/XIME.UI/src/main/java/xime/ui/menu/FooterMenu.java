@@ -117,6 +117,8 @@ public class FooterMenu extends Layout {
     private BlurLayout mGlassWrapper;
     private int activeColor;
     private int currentLayer = 0;
+    /** Navigation bar height a sticky bar covers below its items. */
+    private int stickyInset = 0;
     private int pendingLayer = 0;
     private View elevatorView;
     private HapticEngine HapticEngine;
@@ -311,6 +313,7 @@ public class FooterMenu extends Layout {
         int widthSize = View.MeasureSpec.getSize(widthMeasureSpec);
         
         int height = (menuType == MenuType.FLOATING_MINI) ? dpToPx(48) : dpToPx(64);
+        if (menuType == MenuType.STICKY_BOTTOM) height += stickyInset;
         int totalWidth = widthSize;
 
         if (menuType == MenuType.FLOATING_MINI && count > 0) {
@@ -344,6 +347,7 @@ public class FooterMenu extends Layout {
         protected void onMeasure(int widthMeasureSpec, int heightMeasureSpec) {
             int width = MeasureSpec.getSize(widthMeasureSpec);
             int height = MeasureSpec.getSize(heightMeasureSpec);
+            int itemHeight = height - (menuType == MenuType.STICKY_BOTTOM ? stickyInset : 0);
             int count = getChildCount();
             int sideInset = compactPlayerDocked ? FooterMenu.this.dpToPx(16) : 0;
             int contentWidth = Math.max(0, width - sideInset * 2);
@@ -355,7 +359,7 @@ public class FooterMenu extends Layout {
                 int right = sideInset + contentWidth * (i + 1) / count;
                 getChildAt(i).measure(
                         MeasureSpec.makeMeasureSpec(right - left, MeasureSpec.EXACTLY),
-                        MeasureSpec.makeMeasureSpec(height, MeasureSpec.EXACTLY));
+                        MeasureSpec.makeMeasureSpec(itemHeight, MeasureSpec.EXACTLY));
             }
             setMeasuredDimension(width, height);
         }
@@ -368,7 +372,7 @@ public class FooterMenu extends Layout {
             int contentWidth = Math.max(0, width - sideInset * 2);
             for (int i = 0; i < count; i++) {
                 getChildAt(i).layout(sideInset + contentWidth * i / count, 0,
-                        sideInset + contentWidth * (i + 1) / count, b - t);
+                        sideInset + contentWidth * (i + 1) / count, getChildAt(i).getMeasuredHeight());
             }
         }
     }
@@ -398,6 +402,16 @@ public class FooterMenu extends Layout {
             ViewParent parent = getParent();
             int parentBottomPadding = parent instanceof View
                     ? ((View) parent).getPaddingBottom() : 0;
+            // A sticky bar sits flush with the screen edge: it grows under the
+            // navigation area instead of floating above it.
+            if (menuType == MenuType.STICKY_BOTTOM) {
+                int inset = parentBottomPadding >= navigationInset ? 0 : navigationInset;
+                if (stickyInset != inset) {
+                    stickyInset = inset;
+                    requestLayout();
+                }
+                return insets;
+            }
             int menuGap = dpToPx(16);
             int bottomMargin = parentBottomPadding >= navigationInset && navigationInset > 0
                     ? menuGap : navigationInset + menuGap;
