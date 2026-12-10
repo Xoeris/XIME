@@ -10,7 +10,14 @@ public final class VideoSegment {
     /** Volume of the video's own sound, 0..1. */
     public final float volume;
 
+    public final Transform transform;
+
     public VideoSegment(Uri uri, long sourceInMs, long durationMs, float volume) {
+        this(uri, sourceInMs, durationMs, volume, Transform.IDENTITY);
+    }
+
+    public VideoSegment(Uri uri, long sourceInMs, long durationMs, float volume, Transform transform) {
+        this.transform = transform;
         this.uri = uri;
         this.sourceInMs = sourceInMs;
         this.durationMs = durationMs;
