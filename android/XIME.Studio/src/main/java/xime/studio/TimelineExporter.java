@@ -7,6 +7,7 @@ import android.media.MediaExtractor;
 import android.media.MediaFormat;
 import android.media.MediaMetadataRetriever;
 import android.media.MediaMuxer;
+import android.net.Uri;
 import android.os.Build;
 import android.view.Surface;
 
@@ -21,15 +22,18 @@ import java.io.IOException;
 import java.nio.ByteBuffer;
 import java.nio.ByteOrder;
 import java.util.ArrayList;
+import java.util.HashMap;
 import java.util.List;
+import java.util.Map;
 import java.util.concurrent.CancellationException;
 import java.util.concurrent.atomic.AtomicBoolean;
 
 import hlib.audio.HlibAudio;
 
 /**
- * Renders a timeline to an H.264/AAC MP4 with MediaCodec: video segments back to back, their own sound and any added
- * audio segments mixed together. {@link #export} blocks, so call it from a worker thread.
+ * Renders a timeline to an H.264/AAC MP4 with MediaCodec: video segments back to back with any visual layers over
+ * them, and their own sound mixed with any added audio segments. {@link #export} blocks, so call it from a worker
+ * thread.
  */
 public final class TimelineExporter {
 
@@ -59,8 +63,8 @@ public final class TimelineExporter {
      * Writes {@code output}. The export is as long as the video segments; audio past the end is cut off. Throws
      * {@link CancellationException} when {@code cancelled} becomes true. On any failure the file is deleted.
      */
-    public void export(List<VideoSegment> video, List<AudioSegment> audio, File output, Options options,
-                       Progress progress, AtomicBoolean cancelled) throws IOException {
+    public void export(List<VideoSegment> video, List<VisualLayer> layers, List<AudioSegment> audio, File output,
+                       Options options, Progress progress, AtomicBoolean cancelled) throws IOException {
         if (video.isEmpty()) throw new IllegalArgumentException("Nothing to export");
         long totalMs = 0;
         List<AudioSegment> sound = new ArrayList<>(audio);
@@ -74,7 +78,7 @@ public final class TimelineExporter {
         try {
             // MediaMuxer needs every track's format before it starts, so the sound is encoded first and set aside.
             MediaFormat audioFormat = encodeAudio(sound, totalMs, audioFile, options, progress, cancelled);
-            encodeVideo(video, totalMs, audioFile, audioFormat, output, options, progress, cancelled);
+            encodeVideo(video, layers, totalMs, audioFile, audioFormat, output, options, progress, cancelled);
             ok = true;
         } finally {
             //noinspection ResultOfMethodCallIgnored
@@ -226,8 +230,9 @@ public final class TimelineExporter {
         }
     }
 
-    private void encodeVideo(List<VideoSegment> segments, long totalMs, File audioFile, MediaFormat audioFormat,
-                             File output, Options o, Progress progress, AtomicBoolean cancelled) throws IOException {
+    private void encodeVideo(List<VideoSegment> segments, List<VisualLayer> layers, long totalMs, File audioFile,
+                             MediaFormat audioFormat, File output, Options o, Progress progress,
+                             AtomicBoolean cancelled) throws IOException {
         MediaFormat format = MediaFormat.createVideoFormat(MediaFormat.MIMETYPE_VIDEO_AVC, o.width, o.height);
         format.setInteger(MediaFormat.KEY_COLOR_FORMAT, MediaCodecInfo.CodecCapabilities.COLOR_FormatSurface);
         format.setInteger(MediaFormat.KEY_BIT_RATE, o.videoBitRate);
@@ -241,6 +246,8 @@ public final class TimelineExporter {
         Surface input = null;
         FrameRenderer renderer = null;
         out.audioFormat = audioFormat;
+        // Decoders of the video layers on screen right now.
+        Map<VisualLayer, ClipFrames> overlays = new HashMap<>();
         try {
             out.encoder = MediaCodec.createEncoderByType(MediaFormat.MIMETYPE_VIDEO_AVC);
             out.encoder.configure(format, null, null, MediaCodec.CONFIGURE_FLAG_ENCODE);
@@ -255,13 +262,36 @@ public final class TimelineExporter {
             long segmentStartMs = 0;
             for (VideoSegment segment : segments) {
                 long segmentEndMs = segmentStartMs + segment.durationMs;
-                try (ClipFrames clip = new ClipFrames(segment, renderer)) {
+                try (ClipFrames clip = new ClipFrames(segment.uri, segment.sourceInMs, renderer)) {
                     for (; frame < totalFrames && frame * 1000 / o.frameRate < segmentEndMs; frame++) {
                         checkCancelled(cancelled);
                         long timelineUs = frame * 1_000_000L / o.frameRate;
                         long sourceUs = (segment.sourceInMs - segmentStartMs) * 1000 + timelineUs;
-                        clip.advanceTo(sourceUs, 1_000_000L / o.frameRate);
-                        renderer.draw(clip.hasFrame, clip.width, clip.height, clip.rotation, timelineUs);
+                        long intervalUs = 1_000_000L / o.frameRate;
+                        clip.advanceTo(sourceUs, intervalUs);
+                        renderer.begin();
+                        clip.draw(segment.transform);
+                        long timelineMs = timelineUs / 1000;
+                        for (VisualLayer layer : layers) {
+                            boolean visible = timelineMs >= layer.startMs
+                                    && timelineMs < layer.startMs + layer.durationMs;
+                            if (!visible) {
+                                ClipFrames done = overlays.remove(layer);
+                                if (done != null) done.close();
+                            } else if (layer.bitmap != null) {
+                                renderer.drawPicture(layer.bitmap, layer.sizing, layer.transform);
+                            } else {
+                                ClipFrames overlay = overlays.get(layer);
+                                if (overlay == null) {
+                                    long into = timelineMs - layer.startMs;
+                                    overlay = new ClipFrames(layer.video, layer.sourceInMs + into, renderer);
+                                    overlays.put(layer, overlay);
+                                }
+                                overlay.advanceTo((layer.sourceInMs - layer.startMs) * 1000 + timelineUs, intervalUs);
+                                overlay.draw(layer.transform);
+                            }
+                        }
+                        renderer.end(timelineUs);
                         out.drain(false, cancelled);
                         progress.onProgress(AUDIO_SHARE + (1 - AUDIO_SHARE) * frame / totalFrames);
                     }
@@ -274,6 +304,7 @@ public final class TimelineExporter {
             out.muxer.stop();
             progress.onProgress(1f);
         } finally {
+            for (ClipFrames overlay : overlays.values()) overlay.close();
             if (renderer != null) renderer.close();
             if (input != null) input.release();
             if (out.encoder != null) out.encoder.release();
@@ -282,11 +313,12 @@ public final class TimelineExporter {
         }
     }
 
-    /** Decodes one segment and keeps the renderer's texture on the frame that belongs to the asked source time. */
+    /** Decodes one video and keeps its texture on the frame that belongs to the asked source time. */
     private final class ClipFrames implements AutoCloseable {
         private final MediaExtractor extractor = new MediaExtractor();
         private final MediaCodec.BufferInfo info = new MediaCodec.BufferInfo();
         private final FrameRenderer renderer;
+        private FrameRenderer.VideoTexture texture;
         private MediaCodec decoder;
         private boolean inputDone;
         private boolean outputDone;
@@ -299,17 +331,17 @@ public final class TimelineExporter {
         final int height;
         final int rotation;
 
-        ClipFrames(VideoSegment segment, FrameRenderer renderer) throws IOException {
+        ClipFrames(Uri uri, long sourceInMs, FrameRenderer renderer) throws IOException {
             this.renderer = renderer;
             int degrees = 0;
             try (MetadataReader meta = new MetadataReader()) {
-                meta.retriever.setDataSource(context, segment.uri);
+                meta.retriever.setDataSource(context, uri);
                 String value = meta.retriever.extractMetadata(MediaMetadataRetriever.METADATA_KEY_VIDEO_ROTATION);
                 if (value != null) degrees = Integer.parseInt(value);
             }
             rotation = ((degrees % 360) + 360) % 360;
             try {
-                extractor.setDataSource(context, segment.uri, null);
+                extractor.setDataSource(context, uri, null);
                 MediaFormat format = null;
                 for (int i = 0; i < extractor.getTrackCount(); i++) {
                     MediaFormat f = extractor.getTrackFormat(i);
@@ -320,10 +352,10 @@ public final class TimelineExporter {
                         break;
                     }
                 }
-                if (format == null) throw new IOException("No video track in " + segment.uri);
+                if (format == null) throw new IOException("No video track in " + uri);
                 width = format.getInteger(MediaFormat.KEY_WIDTH);
                 height = format.getInteger(MediaFormat.KEY_HEIGHT);
-                extractor.seekTo(segment.sourceInMs * 1000, MediaExtractor.SEEK_TO_PREVIOUS_SYNC);
+                extractor.seekTo(sourceInMs * 1000, MediaExtractor.SEEK_TO_PREVIOUS_SYNC);
                 // The renderer turns frames upright itself.
                 format.setInteger("rotation-degrees", 0);
                 // A file that does not say what its colors are is video range; some decoders assume full range and
@@ -339,7 +371,8 @@ public final class TimelineExporter {
                     format.setInteger(MediaFormat.KEY_COLOR_TRANSFER_REQUEST, MediaFormat.COLOR_TRANSFER_SDR_VIDEO);
                 }
                 decoder = MediaCodec.createDecoderByType(format.getString(MediaFormat.KEY_MIME));
-                decoder.configure(format, renderer.newDecoderSurface(), null, 0);
+                texture = renderer.newVideoTexture();
+                decoder.configure(format, texture.surface, null, 0);
                 decoder.start();
             } catch (IOException | RuntimeException e) {
                 close();
@@ -357,7 +390,7 @@ public final class TimelineExporter {
                     decoder.releaseOutputBuffer(pending, show);
                     pending = -1;
                     if (show) {
-                        renderer.latchFrame();
+                        texture.latchFrame();
                         hasFrame = true;
                         if (pendingUs >= timeUs) return;
                     }
@@ -393,11 +426,19 @@ public final class TimelineExporter {
             }
         }
 
+        void draw(Transform transform) {
+            if (hasFrame) renderer.drawVideo(texture, width, height, rotation, transform);
+        }
+
         @Override
         public void close() {
             if (decoder != null) {
                 decoder.release();
                 decoder = null;
+            }
+            if (texture != null) {
+                texture.close();
+                texture = null;
             }
             extractor.release();
         }
