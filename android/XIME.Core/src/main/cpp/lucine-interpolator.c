@@ -347,3 +347,17 @@ Java_xime_media_utils_VideoInterpolation_nativeFillFlowMesh(
     Java_xime_media_utils_VideoInterpolation_nativeFillFlowMeshFromMotion(
             env, thiz, mesh_width, mesh_height, width, height, alpha, direction, out_mesh);
 }
+
+/** XIME.Studio's way in to the same matcher and mesh (xime.studio.MotionField), for the editor's slow motion. */
+JNIEXPORT void JNICALL
+Java_xime_studio_MotionField_compute(JNIEnv *env, jclass type, jobject prevBuffer, jobject currBuffer,
+                                     jint width, jint height) {
+    Java_xime_media_utils_VideoInterpolation_nativeComputeMotionField(env, type, prevBuffer, currBuffer, width, height);
+}
+
+JNIEXPORT void JNICALL
+Java_xime_studio_MotionField_mesh(JNIEnv *env, jclass type, jint mesh_width, jint mesh_height,
+                                  jfloat width, jfloat height, jfloat alpha, jfloat direction, jfloatArray out_mesh) {
+    Java_xime_media_utils_VideoInterpolation_nativeFillFlowMeshFromMotion(
+            env, type, mesh_width, mesh_height, width, height, alpha, direction, out_mesh);
+}

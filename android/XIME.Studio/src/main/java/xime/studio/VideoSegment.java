@@ -6,21 +6,32 @@ import android.net.Uri;
 public final class VideoSegment {
     public final Uri uri;
     public final long sourceInMs;
+    /** Length on the timeline, after the speed change. */
     public final long durationMs;
     /** Volume of the video's own sound, 0..1. */
     public final float volume;
-
     public final Transform transform;
+    /** How fast the source plays: 0.5 is half speed. */
+    public final float speed;
+    /** Below normal speed, make in-between frames instead of repeating them. */
+    public final boolean smooth;
 
     public VideoSegment(Uri uri, long sourceInMs, long durationMs, float volume) {
         this(uri, sourceInMs, durationMs, volume, Transform.IDENTITY);
     }
 
     public VideoSegment(Uri uri, long sourceInMs, long durationMs, float volume, Transform transform) {
-        this.transform = transform;
+        this(uri, sourceInMs, durationMs, volume, transform, 1f, false);
+    }
+
+    public VideoSegment(Uri uri, long sourceInMs, long durationMs, float volume, Transform transform, float speed,
+                        boolean smooth) {
         this.uri = uri;
         this.sourceInMs = sourceInMs;
         this.durationMs = durationMs;
         this.volume = volume;
+        this.transform = transform;
+        this.speed = speed;
+        this.smooth = smooth;
     }
 }

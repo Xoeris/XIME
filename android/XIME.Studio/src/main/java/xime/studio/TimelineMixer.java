@@ -18,6 +18,11 @@ final class TimelineMixer implements AutoCloseable {
         final long startFrame;
         final long endFrame;
         PcmDecoder decoder;
+        HlibAudio.Stretcher stretcher;
+        /** Stretched sound not yet mixed. */
+        short[] ready = new short[0];
+        int readyAt;
+        boolean drained;
         boolean finished;
 
         Voice(AudioSegment segment) {
@@ -31,6 +36,7 @@ final class TimelineMixer implements AutoCloseable {
     private final List<Voice> voices = new ArrayList<>();
     private final float[] bus = new float[BLOCK_SAMPLES];
     private final short[] scratch = new short[BLOCK_SAMPLES];
+    private final short[] feed = new short[8192];
     private long frame;
 
     TimelineMixer(Context context, List<AudioSegment> segments, long fromMs) {
@@ -65,9 +71,12 @@ final class TimelineMixer implements AutoCloseable {
             try {
                 if (v.decoder == null) {
                     long into = Math.max(0, frame - v.startFrame) * 1000 / HlibAudio.MIX_RATE;
-                    v.decoder = new PcmDecoder(context, v.segment.uri, v.segment.sourceInMs + into);
+                    v.decoder = new PcmDecoder(context, v.segment.uri,
+                            v.segment.sourceInMs + (long) (into * (double) v.segment.speed));
+                    if (v.segment.speed != 1f) v.stretcher = new HlibAudio.Stretcher(v.segment.speed);
                 }
-                int got = v.decoder.read(scratch, 0, count * HlibAudio.MIX_CHANNELS);
+                int wanted = count * HlibAudio.MIX_CHANNELS;
+                int got = v.stretcher == null ? v.decoder.read(scratch, 0, wanted) : readStretched(v, wanted);
                 HlibAudio.mixAdd(bus, offset * HlibAudio.MIX_CHANNELS, scratch, 0, got, v.segment.volume);
             } catch (Exception e) {
                 Log.w("TimelineMixer", "Skipping unreadable audio " + v.segment.uri, e);
@@ -78,8 +87,37 @@ final class TimelineMixer implements AutoCloseable {
         frame = blockEnd;
     }
 
+    /** Fills {@code scratch} with up to {@code wanted} samples at the voice's speed. */
+    private int readStretched(Voice v, int wanted) throws java.io.IOException {
+        int filled = 0;
+        while (filled < wanted) {
+            int available = Math.min(wanted - filled, v.ready.length - v.readyAt);
+            if (available > 0) {
+                System.arraycopy(v.ready, v.readyAt, scratch, filled, available);
+                v.readyAt += available;
+                filled += available;
+                continue;
+            }
+            if (v.drained) break;
+            int got = v.decoder.read(feed, 0, feed.length);
+            if (got <= 0) {
+                // Silence pushes the last of the sound out of the stretcher.
+                java.util.Arrays.fill(feed, (short) 0);
+                got = feed.length;
+                v.drained = true;
+            }
+            v.ready = v.stretcher.process(feed, got);
+            v.readyAt = 0;
+        }
+        return filled;
+    }
+
     private void finish(Voice v) {
         v.finished = true;
+        if (v.stretcher != null) {
+            v.stretcher.close();
+            v.stretcher = null;
+        }
         if (v.decoder != null) {
             v.decoder.close();
             v.decoder = null;

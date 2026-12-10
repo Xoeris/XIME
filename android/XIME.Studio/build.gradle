@@ -38,3 +38,8 @@ android {
         targetCompatibility JavaVersion.VERSION_11
     }
 }
+
+dependencies {
+    // The frame-interpolation motion search (lucine-interpolator).
+    implementation project(':XIME.Core')
+}
