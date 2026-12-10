@@ -48,6 +48,9 @@ public class Spectrum : IDisposable
     /// <summary>True while playback is active or bars are still decaying toward silence.</summary>
     public bool HasVisibleEnergy => !Volatile.Read(ref _isSilent) || IsPlaybackActive;
 
+    /// <summary>True while real audio is being captured, so silence stays silent instead of being filled with a made-up beat.</summary>
+    internal volatile bool HasLiveCapture;
+
     /// <summary>
     /// Event fired on every heartbeat frame when the spectrum updates.
     /// </summary>
@@ -478,7 +481,11 @@ public class Spectrum : IDisposable
                     // When music is playing but hardware audio capture is silent or unavailable,
                     // generate dynamic, natural rhythmic musical beats across frequency bands
                     // so the spectrum visualizer moves dynamically with realistic beats rather than freezing.
-                    if (active && !hasRecentAudio)
+                    if (active && !hasRecentAudio && HasLiveCapture)
+                    {
+                        Array.Clear(_rawFrequencies, 0, _rawFrequencies.Length);
+                    }
+                    else if (active && !hasRecentAudio)
                     {
                         // Simulated musical beat structure:
                         // Bass thump at ~125 BPM (period ~0.48s), syncopated sub-bass, snare/hi-hat shimmer, and mid-frequency movement.

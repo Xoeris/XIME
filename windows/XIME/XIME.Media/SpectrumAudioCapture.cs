@@ -6,7 +6,7 @@ using System.Threading;
 namespace XIME.Media.Spectrum;
 
 /// <summary>
-/// Captures live system audio output on Windows via WASAPI Loopback and feeds FFT data into XIME Spectrum.
+/// Captures live system audio output (WASAPI Loopback on Windows, the default sink's monitor on Linux) and feeds FFT data into XIME Spectrum.
 /// Properly handles COM HRESULT success codes, auto-reconnects on device changes, and supports 16-bit, 24-bit, and 32-bit audio.
 /// </summary>
 public sealed class SpectrumAudioCapture : IDisposable
@@ -35,18 +35,18 @@ public sealed class SpectrumAudioCapture : IDisposable
 
     public void Start()
     {
-        if (!OperatingSystem.IsWindows()) return;
+        if (!OperatingSystem.IsWindows() && !OperatingSystem.IsLinux()) return;
 
         lock (_stateLock)
         {
             if (_isRunning) return;
             _isRunning = true;
-            _captureThread = new Thread(CaptureWorkerProc)
+            _captureThread = new Thread(OperatingSystem.IsWindows() ? CaptureWorkerProc : LinuxCaptureWorkerProc)
             {
                 Name = "XIME_SpectrumAudioCapture",
                 IsBackground = true
             };
-            _captureThread.SetApartmentState(ApartmentState.MTA);
+            if (OperatingSystem.IsWindows()) _captureThread.SetApartmentState(ApartmentState.MTA);
             _captureThread.Start();
         }
     }
@@ -77,6 +77,74 @@ public sealed class SpectrumAudioCapture : IDisposable
             if (_isRunning)
             {
                 Thread.Sleep(250);
+            }
+        }
+    }
+
+    // --- Linux: record the default sink's monitor through PulseAudio / pipewire-pulse ---
+
+    [StructLayout(LayoutKind.Sequential)]
+    private struct PaSampleSpec { public int Format; public uint Rate; public byte Channels; }
+
+    [StructLayout(LayoutKind.Sequential)]
+    private struct PaBufferAttr { public uint MaxLength, TLength, PreBuf, MinReq, FragSize; }
+
+    [DllImport("libpulse-simple.so.0")]
+    private static extern IntPtr pa_simple_new(string? server, string name, int direction, string device, string streamName,
+        ref PaSampleSpec spec, IntPtr channelMap, ref PaBufferAttr attr, out int error);
+
+    [DllImport("libpulse-simple.so.0")]
+    private static extern int pa_simple_read(IntPtr stream, float[] data, nuint bytes, out int error);
+
+    [DllImport("libpulse-simple.so.0")]
+    private static extern void pa_simple_free(IntPtr stream);
+
+    private void LinuxCaptureWorkerProc()
+    {
+        const int rate = 48000, chunk = FftSize / 2;
+        // A Stop followed by a quick Start leaves the old thread blocked in a read; it ends when it sees it was replaced.
+        bool Current() => _isRunning && _captureThread == Thread.CurrentThread;
+        while (Current())
+        {
+            var stream = IntPtr.Zero;
+            try
+            {
+                var spec = new PaSampleSpec { Format = 5 /* float32 LE */, Rate = rate, Channels = 1 };
+                var attr = new PaBufferAttr { MaxLength = uint.MaxValue, TLength = uint.MaxValue, PreBuf = uint.MaxValue, MinReq = uint.MaxValue, FragSize = chunk * sizeof(float) };
+                stream = pa_simple_new(null, "XIME Spectrum", 2 /* record */, "@DEFAULT_MONITOR@", "visualizer", ref spec, IntPtr.Zero, ref attr, out _);
+                if (stream != IntPtr.Zero)
+                {
+                    Spectrum.Instance.HasLiveCapture = true;
+                    var samples = new float[chunk];
+                    var accumulator = new float[FftSize];
+                    int accumulated = 0;
+                    float level = 0f;
+                    while (Current() && pa_simple_read(stream, samples, chunk * sizeof(float), out _) >= 0)
+                    {
+                        // The monitor follows the volume slider, so level it: the bars should follow the music, not the volume.
+                        float peak = 0f;
+                        foreach (var v in samples) peak = MathF.Max(peak, MathF.Abs(v));
+                        level = MathF.Max(peak, level * 0.998f);
+                        float gain = Math.Clamp(0.7f / MathF.Max(level, 0.0001f), 1f, 40f);
+                        for (int i = 0; i < chunk; i++) samples[i] *= gain;
+                        AccumulateMono(samples, chunk, 1, accumulator, ref accumulated, rate);
+                    }
+                }
+            }
+            catch (DllNotFoundException) { return; } // no PulseAudio client library
+            catch (Exception ex)
+            {
+                Debug.WriteLine($"[SpectrumAudioCapture] Session error: {ex.Message}");
+            }
+            finally
+            {
+                if (stream != IntPtr.Zero) pa_simple_free(stream);
+            }
+
+            if (Current())
+            {
+                Spectrum.Instance.HasLiveCapture = false;
+                Thread.Sleep(1000);
             }
         }
     }
