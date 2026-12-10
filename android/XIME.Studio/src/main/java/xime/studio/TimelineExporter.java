@@ -69,7 +69,7 @@ public final class TimelineExporter {
         long totalMs = 0;
         List<AudioSegment> sound = new ArrayList<>(audio);
         for (VideoSegment v : video) {
-            sound.add(new AudioSegment(v.uri, totalMs, v.sourceInMs, v.durationMs, v.volume));
+            sound.add(new AudioSegment(v.uri, totalMs, v.sourceInMs, v.durationMs, v.volume, v.speed));
             totalMs += v.durationMs;
         }
 
@@ -266,11 +266,16 @@ public final class TimelineExporter {
                     for (; frame < totalFrames && frame * 1000 / o.frameRate < segmentEndMs; frame++) {
                         checkCancelled(cancelled);
                         long timelineUs = frame * 1_000_000L / o.frameRate;
-                        long sourceUs = (segment.sourceInMs - segmentStartMs) * 1000 + timelineUs;
+                        long intoUs = Math.max(0, timelineUs - segmentStartMs * 1000);
+                        long sourceUs = segment.sourceInMs * 1000 + (long) (intoUs * (double) segment.speed);
                         long intervalUs = 1_000_000L / o.frameRate;
-                        clip.advanceTo(sourceUs, intervalUs);
+                        boolean interpolate = segment.smooth && segment.speed < 1f;
+                        // Decoding comes before begin(): keeping a frame for interpolation draws off screen.
+                        if (interpolate) clip.bracket(sourceUs);
+                        else clip.advanceTo(sourceUs, intervalUs);
                         renderer.begin();
-                        clip.draw(segment.transform);
+                        if (interpolate) clip.drawBetween(sourceUs, segment.transform);
+                        else clip.draw(segment.transform);
                         long timelineMs = timelineUs / 1000;
                         for (VisualLayer layer : layers) {
                             boolean visible = timelineMs >= layer.startMs
@@ -397,33 +402,89 @@ public final class TimelineExporter {
                     continue;
                 }
                 if (outputDone) return;
-                if (!inputDone) {
-                    int in = decoder.dequeueInputBuffer(0);
-                    if (in >= 0) {
-                        int size = extractor.readSampleData(decoder.getInputBuffer(in), 0);
-                        if (size < 0) {
-                            decoder.queueInputBuffer(in, 0, 0, 0, MediaCodec.BUFFER_FLAG_END_OF_STREAM);
-                            inputDone = true;
-                        } else {
-                            decoder.queueInputBuffer(in, 0, size, extractor.getSampleTime(), 0);
-                            extractor.advance();
-                        }
-                    }
-                }
-                int index = decoder.dequeueOutputBuffer(info, TIMEOUT_US);
-                if (index >= 0) {
-                    idle = 0;
-                    if ((info.flags & MediaCodec.BUFFER_FLAG_END_OF_STREAM) != 0) outputDone = true;
-                    if (info.size > 0) {
-                        pending = index;
-                        pendingUs = info.presentationTimeUs;
+                idle = pump(idle);
+            }
+        }
+
+        /** Gives the decoder more input and takes its next frame, if one is ready, into {@code pending}. */
+        private int pump(int idle) throws IOException {
+            if (!inputDone) {
+                int in = decoder.dequeueInputBuffer(0);
+                if (in >= 0) {
+                    int size = extractor.readSampleData(decoder.getInputBuffer(in), 0);
+                    if (size < 0) {
+                        decoder.queueInputBuffer(in, 0, 0, 0, MediaCodec.BUFFER_FLAG_END_OF_STREAM);
+                        inputDone = true;
                     } else {
-                        decoder.releaseOutputBuffer(index, false);
+                        decoder.queueInputBuffer(in, 0, size, extractor.getSampleTime(), 0);
+                        extractor.advance();
                     }
-                } else if (++idle > 500) {
-                    throw new IOException("The video decoder stalled");
                 }
             }
+            int index = decoder.dequeueOutputBuffer(info, TIMEOUT_US);
+            if (index >= 0) {
+                if ((info.flags & MediaCodec.BUFFER_FLAG_END_OF_STREAM) != 0) outputDone = true;
+                if (info.size > 0) {
+                    pending = index;
+                    pendingUs = info.presentationTimeUs;
+                } else {
+                    decoder.releaseOutputBuffer(index, false);
+                }
+                return 0;
+            }
+            if (idle > 500) throw new IOException("The video decoder stalled");
+            return idle + 1;
+        }
+
+        // For slow motion: the two source frames on either side of the asked time.
+        private FrameRenderer.Still earlier;
+        private FrameRenderer.Still later;
+        private long earlierUs;
+        private long laterUs;
+        private boolean matched;
+        private final float[] earlierMesh = new float[(MotionField.MESH + 1) * (MotionField.MESH + 1) * 2];
+        private final float[] laterMesh = new float[(MotionField.MESH + 1) * (MotionField.MESH + 1) * 2];
+
+        /** Decodes until the later kept frame is past {@code timeUs}, or the video ends. */
+        void bracket(long timeUs) throws IOException {
+            int idle = 0;
+            while (later == null || laterUs <= timeUs) {
+                if (pending >= 0) {
+                    boolean keep = pendingUs >= timeUs - 150_000;
+                    decoder.releaseOutputBuffer(pending, keep);
+                    pending = -1;
+                    if (keep) {
+                        texture.latchFrame();
+                        FrameRenderer.Still reuse = earlier;
+                        earlier = later;
+                        earlierUs = laterUs;
+                        later = renderer.capture(texture, width, height, rotation, reuse);
+                        laterUs = pendingUs;
+                        matched = false;
+                    }
+                    continue;
+                }
+                if (outputDone) return;
+                idle = pump(idle);
+            }
+        }
+
+        void drawBetween(long timeUs, Transform transform) {
+            if (later == null) return;
+            if (earlier == null || timeUs >= laterUs) {
+                renderer.drawStill(later, transform);
+                return;
+            }
+            if (!matched) {
+                MotionField.compute(earlier.pixels, later.pixels, later.matchWidth, later.matchHeight);
+                matched = true;
+            }
+            float step = Math.max(0f, Math.min(1f, (timeUs - earlierUs) / (float) Math.max(1, laterUs - earlierUs)));
+            MotionField.mesh(MotionField.MESH, MotionField.MESH, later.matchWidth, later.matchHeight, step, 1f,
+                    earlierMesh);
+            MotionField.mesh(MotionField.MESH, MotionField.MESH, later.matchWidth, later.matchHeight, 1f - step, -1f,
+                    laterMesh);
+            renderer.drawBetween(earlier, later, earlierMesh, laterMesh, step, transform);
         }
 
         void draw(Transform transform) {
@@ -432,6 +493,9 @@ public final class TimelineExporter {
 
         @Override
         public void close() {
+            renderer.release(earlier);
+            renderer.release(later);
+            earlier = later = null;
             if (decoder != null) {
                 decoder.release();
                 decoder = null;

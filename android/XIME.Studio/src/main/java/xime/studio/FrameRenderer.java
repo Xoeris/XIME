@@ -19,6 +19,7 @@ import android.view.Surface;
 import java.nio.ByteBuffer;
 import java.nio.ByteOrder;
 import java.nio.FloatBuffer;
+import java.nio.ShortBuffer;
 import java.util.ArrayList;
 import java.util.IdentityHashMap;
 import java.util.List;
@@ -63,6 +64,23 @@ final class FrameRenderer implements AutoCloseable {
     private final Map<Bitmap, Integer> pictures = new IdentityHashMap<>();
     private final List<VideoTexture> videos = new ArrayList<>();
     private final HandlerThread callbacks = new HandlerThread("xime-frames");
+
+    /** A decoded frame kept upright in a texture, with a small copy for the motion search. */
+    static final class Still {
+        private int texture;
+        private int frameBuffer;
+        private int smallTexture;
+        private int smallFrameBuffer;
+        private int width;
+        private int height;
+        int matchWidth;
+        int matchHeight;
+        /** RGB_565, top row first. */
+        ByteBuffer pixels;
+        private ByteBuffer rgba;
+    }
+
+    private final List<Still> stills = new ArrayList<>();
 
     /** Where one decoder draws. */
     final class VideoTexture implements AutoCloseable {
@@ -153,22 +171,133 @@ final class FrameRenderer implements AutoCloseable {
         boolean sideways = rotation == 90 || rotation == 270;
         float[] size = Placement.size(Placement.Sizing.FIT, sideways ? videoHeight : videoWidth,
                 sideways ? videoWidth : videoHeight, width, height, transform.scale);
-        // Texture coordinates for the corners: bottom-left, bottom-right, top-left, top-right.
-        float[] uv;
+        quad(videoProgram, GLES11Ext.GL_TEXTURE_EXTERNAL_OES, video.texture, video.matrix, size, upright(rotation),
+                transform);
+    }
+
+    /** Texture coordinates for the corners (bottom-left, bottom-right, top-left, top-right) of an upright frame. */
+    private static float[] upright(int rotation) {
         switch (rotation) {
             case 90:
-                uv = new float[]{1, 0, 1, 1, 0, 0, 0, 1};
-                break;
+                return new float[]{1, 0, 1, 1, 0, 0, 0, 1};
             case 180:
-                uv = new float[]{1, 1, 0, 1, 1, 0, 0, 0};
-                break;
+                return new float[]{1, 1, 0, 1, 1, 0, 0, 0};
             case 270:
-                uv = new float[]{0, 1, 0, 0, 1, 1, 1, 0};
-                break;
+                return new float[]{0, 1, 0, 0, 1, 1, 1, 0};
             default:
-                uv = new float[]{0, 0, 1, 0, 0, 1, 1, 1};
+                return new float[]{0, 0, 1, 0, 0, 1, 1, 1};
         }
-        quad(videoProgram, GLES11Ext.GL_TEXTURE_EXTERNAL_OES, video.texture, video.matrix, size, uv, transform);
+    }
+
+    /**
+     * Keeps the latched frame for interpolation, reusing {@code into} when given. Call outside
+     * {@link #begin}/{@link #end}.
+     */
+    Still capture(VideoTexture video, int videoWidth, int videoHeight, int rotation, Still into) {
+        boolean sideways = rotation == 90 || rotation == 270;
+        int w = sideways ? videoHeight : videoWidth;
+        int h = sideways ? videoWidth : videoHeight;
+        float full = Math.min(1f, 1920f / Math.max(w, h));
+        float small = Math.min(1f, MotionField.MAX_SIDE / (float) Math.max(w, h));
+        Still still = into;
+        if (still == null) {
+            still = new Still();
+            still.width = Math.max(2, Math.round(w * full));
+            still.height = Math.max(2, Math.round(h * full));
+            still.matchWidth = Math.max(32, Math.round(w * small));
+            still.matchHeight = Math.max(32, Math.round(h * small));
+            still.texture = newTarget(still.width, still.height);
+            still.frameBuffer = newFrameBuffer(still.texture);
+            still.smallTexture = newTarget(still.matchWidth, still.matchHeight);
+            still.smallFrameBuffer = newFrameBuffer(still.smallTexture);
+            still.pixels = ByteBuffer.allocateDirect(still.matchWidth * still.matchHeight * 2)
+                    .order(ByteOrder.nativeOrder());
+            still.rgba = ByteBuffer.allocateDirect(still.matchWidth * still.matchHeight * 4)
+                    .order(ByteOrder.nativeOrder());
+            stills.add(still);
+        }
+        GLES20.glDisable(GLES20.GL_BLEND);
+        float[] whole = {-1, -1, 1, -1, -1, 1, 1, 1};
+        GLES20.glBindFramebuffer(GLES20.GL_FRAMEBUFFER, still.frameBuffer);
+        GLES20.glViewport(0, 0, still.width, still.height);
+        strip(videoProgram, GLES11Ext.GL_TEXTURE_EXTERNAL_OES, video.texture, video.matrix, whole, upright(rotation), 1f);
+
+        // Drawn upside down, so that reading it back gives the top row first.
+        GLES20.glBindFramebuffer(GLES20.GL_FRAMEBUFFER, still.smallFrameBuffer);
+        GLES20.glViewport(0, 0, still.matchWidth, still.matchHeight);
+        strip(pictureProgram, GLES20.GL_TEXTURE_2D, still.texture, identity, whole,
+                new float[]{0, 1, 1, 1, 0, 0, 1, 0}, 1f);
+        still.rgba.position(0);
+        GLES20.glReadPixels(0, 0, still.matchWidth, still.matchHeight, GLES20.GL_RGBA, GLES20.GL_UNSIGNED_BYTE,
+                still.rgba);
+        GLES20.glBindFramebuffer(GLES20.GL_FRAMEBUFFER, 0);
+
+        int count = still.matchWidth * still.matchHeight;
+        byte[] source = new byte[count * 4];
+        still.rgba.position(0);
+        still.rgba.get(source);
+        short[] packed = new short[count];
+        for (int i = 0; i < count; i++) {
+            int r = source[i * 4] & 0xff;
+            int g = source[i * 4 + 1] & 0xff;
+            int b = source[i * 4 + 2] & 0xff;
+            packed[i] = (short) ((r >> 3) << 11 | (g >> 2) << 5 | b >> 3);
+        }
+        still.pixels.position(0);
+        still.pixels.asShortBuffer().put(packed);
+        return still;
+    }
+
+    void drawStill(Still still, Transform transform) {
+        float[] size = Placement.size(Placement.Sizing.FIT, still.width, still.height, width, height, transform.scale);
+        quad(pictureProgram, GLES20.GL_TEXTURE_2D, still.texture, identity, size, new float[]{0, 0, 1, 0, 0, 1, 1, 1},
+                transform);
+    }
+
+    /** The in-between picture: the earlier frame warped forward, with the later one warped back fading in over it. */
+    void drawBetween(Still earlier, Still later, float[] earlierMesh, float[] laterMesh, float step,
+                     Transform transform) {
+        mesh(earlier, earlierMesh, transform, transform.opacity);
+        mesh(later, laterMesh, transform, transform.opacity * step);
+    }
+
+    private void mesh(Still still, float[] points, Transform transform, float alpha) {
+        int cells = MotionField.MESH;
+        int count = (cells + 1) * (cells + 1);
+        float[] size = Placement.size(Placement.Sizing.FIT, still.width, still.height, width, height, transform.scale);
+        float centerX = width * (0.5f + transform.x);
+        float centerY = height * (0.5f + transform.y);
+        double angle = Math.toRadians(transform.rotation);
+        float cos = (float) Math.cos(angle);
+        float sin = (float) Math.sin(angle);
+        FloatBuffer at = floats(count * 2);
+        FloatBuffer from = floats(count * 2);
+        for (int row = 0, i = 0; row <= cells; row++) {
+            for (int column = 0; column <= cells; column++, i += 2) {
+                float x = (points[i] / still.matchWidth - 0.5f) * size[0];
+                float y = (points[i + 1] / still.matchHeight - 0.5f) * size[1];
+                at.put((centerX + x * cos - y * sin) / width * 2f - 1f);
+                at.put(1f - (centerY + x * sin + y * cos) / height * 2f);
+                from.put(column / (float) cells);
+                from.put(1f - row / (float) cells);
+            }
+        }
+        ShortBuffer triangles = ByteBuffer.allocateDirect(cells * cells * 12).order(ByteOrder.nativeOrder())
+                .asShortBuffer();
+        for (int row = 0; row < cells; row++) {
+            for (int column = 0; column < cells; column++) {
+                short a = (short) (row * (cells + 1) + column);
+                short b = (short) (a + 1);
+                short c = (short) (a + cells + 1);
+                short d = (short) (c + 1);
+                triangles.put(a).put(b).put(c).put(b).put(d).put(c);
+            }
+        }
+        at.position(0);
+        from.position(0);
+        triangles.position(0);
+        use(pictureProgram, GLES20.GL_TEXTURE_2D, still.texture, identity, at, from, alpha);
+        GLES20.glDrawElements(GLES20.GL_TRIANGLES, cells * cells * 6, GLES20.GL_UNSIGNED_SHORT, triangles);
     }
 
     void drawPicture(Bitmap bitmap, Placement.Sizing sizing, Transform transform) {
@@ -202,23 +331,57 @@ final class FrameRenderer implements AutoCloseable {
             vertices[i] = x / width * 2f - 1f;
             vertices[i + 1] = 1f - y / height * 2f;
         }
+        strip(program, target, texture, matrix, vertices, uv, transform.opacity);
+    }
+
+    /** Draws four corners given in clip space. */
+    private void strip(int program, int target, int texture, float[] matrix, float[] vertices, float[] uv, float alpha) {
         positions.position(0);
         positions.put(vertices).position(0);
         uvs.position(0);
         uvs.put(uv).position(0);
+        use(program, target, texture, matrix, positions, uvs, alpha);
+        GLES20.glDrawArrays(GLES20.GL_TRIANGLE_STRIP, 0, 4);
+    }
 
+    private void use(int program, int target, int texture, float[] matrix, FloatBuffer at, FloatBuffer from,
+                     float alpha) {
         GLES20.glUseProgram(program);
         GLES20.glActiveTexture(GLES20.GL_TEXTURE0);
         GLES20.glBindTexture(target, texture);
         int aPos = GLES20.glGetAttribLocation(program, "aPos");
         int aUv = GLES20.glGetAttribLocation(program, "aUv");
         GLES20.glEnableVertexAttribArray(aPos);
-        GLES20.glVertexAttribPointer(aPos, 2, GLES20.GL_FLOAT, false, 0, positions);
+        GLES20.glVertexAttribPointer(aPos, 2, GLES20.GL_FLOAT, false, 0, at);
         GLES20.glEnableVertexAttribArray(aUv);
-        GLES20.glVertexAttribPointer(aUv, 2, GLES20.GL_FLOAT, false, 0, uvs);
+        GLES20.glVertexAttribPointer(aUv, 2, GLES20.GL_FLOAT, false, 0, from);
         GLES20.glUniformMatrix4fv(GLES20.glGetUniformLocation(program, "uTex"), 1, false, matrix, 0);
-        GLES20.glUniform1f(GLES20.glGetUniformLocation(program, "uAlpha"), transform.opacity);
-        GLES20.glDrawArrays(GLES20.GL_TRIANGLE_STRIP, 0, 4);
+        GLES20.glUniform1f(GLES20.glGetUniformLocation(program, "uAlpha"), alpha);
+    }
+
+    private static int newTarget(int width, int height) {
+        int texture = newTexture(GLES20.GL_TEXTURE_2D);
+        GLES20.glTexImage2D(GLES20.GL_TEXTURE_2D, 0, GLES20.GL_RGBA, width, height, 0, GLES20.GL_RGBA,
+                GLES20.GL_UNSIGNED_BYTE, null);
+        return texture;
+    }
+
+    private static int newFrameBuffer(int texture) {
+        int[] ids = new int[1];
+        GLES20.glGenFramebuffers(1, ids, 0);
+        GLES20.glBindFramebuffer(GLES20.GL_FRAMEBUFFER, ids[0]);
+        GLES20.glFramebufferTexture2D(GLES20.GL_FRAMEBUFFER, GLES20.GL_COLOR_ATTACHMENT0, GLES20.GL_TEXTURE_2D,
+                texture, 0);
+        check(GLES20.glCheckFramebufferStatus(GLES20.GL_FRAMEBUFFER) == GLES20.GL_FRAMEBUFFER_COMPLETE,
+                "glFramebufferTexture2D");
+        return ids[0];
+    }
+
+    /** Frees the textures of a frame kept by {@link #capture}. */
+    void release(Still still) {
+        if (still == null || !stills.remove(still)) return;
+        GLES20.glDeleteFramebuffers(2, new int[]{still.frameBuffer, still.smallFrameBuffer}, 0);
+        GLES20.glDeleteTextures(2, new int[]{still.texture, still.smallTexture}, 0);
     }
 
     /** Sends the frame to the encoder. */

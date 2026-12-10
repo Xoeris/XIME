@@ -10,8 +10,15 @@ public final class AudioSegment {
     public final long durationMs;
     /** 0..1 */
     public final float volume;
+    /** How fast the source plays; the pitch stays. {@code durationMs} is the length on the timeline. */
+    public final float speed;
 
     public AudioSegment(Uri uri, long startMs, long sourceInMs, long durationMs, float volume) {
+        this(uri, startMs, sourceInMs, durationMs, volume, 1f);
+    }
+
+    public AudioSegment(Uri uri, long startMs, long sourceInMs, long durationMs, float volume, float speed) {
+        this.speed = speed;
         this.uri = uri;
         this.startMs = startMs;
         this.sourceInMs = sourceInMs;

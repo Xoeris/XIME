@@ -1,1 +1,2 @@
 -keep class hlib.audio.** { *; }
+-keep class xime.studio.MotionField { *; }

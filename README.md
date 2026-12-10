@@ -71,7 +71,7 @@ file, archive and APK tools. Modules depend on each other in one direction, with
 |---|---|
 | `native/` | one C++20 implementation: `core`, `media`, `blur`, `graphics`, `files`, `tests`, `third_party` |
 | `bindings/` | `c` (public headers), `jni`, `dotnet`, `rust` |
-| `android/` | Gradle modules: AI, Animation, Core, Graphics, Haptic, Imaging, Location, Media, Net, Performance, Persistence, Studio, Terminal, Tools, UI. `XIME.Studio` is timeline export to MP4 with text, picture and video layers, preview mixing and voice recording on MediaCodec, plus project storage; it needs HLIB checked out next to XIME |
+| `android/` | Gradle modules: AI, Animation, Core, Graphics, Haptic, Imaging, Location, Media, Net, Performance, Persistence, Studio, Terminal, Tools, UI. `XIME.Studio` is timeline export to MP4 with text, picture and video layers, clip speed with interpolated slow motion, preview mixing and voice recording on MediaCodec, plus project storage; it needs HLIB checked out next to XIME |
 | `windows/`, `linux/` | .NET projects for desktop apps; `XIME.Media` here is plain .NET despite the folder name |
 | `tools/` | `check-independence.sh`, `check-layering.sh`, `public-sync` |
 
