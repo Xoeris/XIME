@@ -88,6 +88,22 @@ public class LinearProgressBar extends View {
         public String getLabel() { return label; }
     }
 
+    /** Words a progress value for the text at the end of the bar. */
+    public interface ValueFormatter {
+        String format(int progress);
+    }
+
+    private ValueFormatter valueFormatter;
+
+    /**
+     * Shows {@code formatter}'s text at the end of a horizontal style2 bar in place of the percentage, for a slider
+     * whose range is not a percentage. Null brings the percentage back.
+     */
+    public void setValueFormatter(ValueFormatter formatter) {
+        this.valueFormatter = formatter;
+        invalidate();
+    }
+
     public interface OnSeekBarChangeListener {
         void onProgressChanged(LinearProgressBar linearTrackBar, int progress, boolean fromUser);
         void onStartTrackingTouch(LinearProgressBar linearTrackBar);
@@ -784,7 +800,9 @@ public class LinearProgressBar extends View {
             }
         }
         
-        String percentText = (int) (progressRatio * 100) + "%";
+        String percentText = valueFormatter != null
+                ? valueFormatter.format(Math.round(progressRatio * max))
+                : (int) (progressRatio * 100) + "%";
         indicatorTextPaint.setColor(progressColor);
         indicatorTextPaint.setTextSize(PERCENT_TEXT_SIZE_DP * density);
         indicatorTextPaint.setTextAlign(Paint.Align.RIGHT);
