@@ -35,3 +35,6 @@ publish/
 **/android/build/
 # <<<
 bindings/rust/target/
+
+# Remo cache
+.remo/
