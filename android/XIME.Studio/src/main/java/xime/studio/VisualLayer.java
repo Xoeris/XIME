@@ -14,6 +14,7 @@ public final class VisualLayer {
     public final Uri video;
     public final long sourceInMs;
     public final Placement.Sizing sizing;
+    public Effects effects = Effects.NONE;
 
     private VisualLayer(long startMs, long durationMs, Transform transform, Bitmap bitmap, Uri video,
                         long sourceInMs, Placement.Sizing sizing) {
