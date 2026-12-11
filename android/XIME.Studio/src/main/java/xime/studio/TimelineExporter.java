@@ -45,6 +45,8 @@ public final class TimelineExporter {
         public int frameRate = 30;
         public int videoBitRate = 12_000_000;
         public int audioBitRate = 192_000;
+        /** Makes in-between frames from motion wherever the video has fewer frames than the export. */
+        public boolean opticalFlow;
     }
 
     public interface Progress {
@@ -232,6 +234,34 @@ public final class TimelineExporter {
         }
     }
 
+    /**
+     * The best this phone's H.264 encoder offers: High profile and a variable bitrate, so hard scenes get more of it.
+     * Refuses a picture the encoder cannot make, and caps the bitrate at what it can write.
+     */
+    private static void preferQuality(MediaCodec encoder, MediaFormat format, Options o) throws IOException {
+        MediaCodecInfo.CodecCapabilities can =
+                encoder.getCodecInfo().getCapabilitiesForType(MediaFormat.MIMETYPE_VIDEO_AVC);
+        MediaCodecInfo.VideoCapabilities video = can.getVideoCapabilities();
+        if (!video.isSizeSupported(o.width, o.height)) {
+            throw new IOException("This phone cannot encode " + o.width + " × " + o.height
+                    + ". Choose a lower resolution.");
+        }
+        format.setInteger(MediaFormat.KEY_BIT_RATE, video.getBitrateRange().clamp(o.videoBitRate));
+        MediaCodecInfo.CodecProfileLevel best = null;
+        for (MediaCodecInfo.CodecProfileLevel each : can.profileLevels) {
+            if (each.profile == MediaCodecInfo.CodecProfileLevel.AVCProfileHigh
+                    && (best == null || each.level > best.level)) best = each;
+        }
+        if (best != null) {
+            format.setInteger(MediaFormat.KEY_PROFILE, best.profile);
+            format.setInteger(MediaFormat.KEY_LEVEL, best.level);
+        }
+        MediaCodecInfo.EncoderCapabilities control = can.getEncoderCapabilities();
+        if (control.isBitrateModeSupported(MediaCodecInfo.EncoderCapabilities.BITRATE_MODE_VBR)) {
+            format.setInteger(MediaFormat.KEY_BITRATE_MODE, MediaCodecInfo.EncoderCapabilities.BITRATE_MODE_VBR);
+        }
+    }
+
     private void encodeVideo(List<VideoSegment> segments, List<VisualLayer> layers, long totalMs, File audioFile,
                              MediaFormat audioFormat, File output, Options o, Progress progress,
                              AtomicBoolean cancelled) throws IOException {
@@ -252,6 +282,7 @@ public final class TimelineExporter {
         Map<VisualLayer, ClipFrames> overlays = new HashMap<>();
         try {
             out.encoder = MediaCodec.createEncoderByType(MediaFormat.MIMETYPE_VIDEO_AVC);
+            preferQuality(out.encoder, format, o);
             out.encoder.configure(format, null, null, MediaCodec.CONFIGURE_FLAG_ENCODE);
             input = out.encoder.createInputSurface();
             out.encoder.start();
@@ -299,7 +330,7 @@ public final class TimelineExporter {
                         long intoUs = Math.max(0, timelineUs - segmentStartMs * 1000);
                         long sourceUs = segment.sourceInMs * 1000 + (long) (intoUs * (double) segment.speed);
                         long intervalUs = 1_000_000L / o.frameRate;
-                        boolean interpolate = segment.smooth && segment.speed < 1f;
+                        boolean interpolate = o.opticalFlow || (segment.smooth && segment.speed < 1f);
                         // Decoding comes before begin(): keeping a frame for interpolation draws off screen.
                         if (interpolate) clip.bracket(sourceUs);
                         else clip.advanceTo(sourceUs, intervalUs);
