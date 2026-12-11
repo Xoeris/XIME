@@ -16,6 +16,8 @@ import android.os.Handler;
 import android.os.HandlerThread;
 import android.view.Surface;
 
+import hlib.imaging.Transition;
+
 import java.nio.ByteBuffer;
 import java.nio.ByteOrder;
 import java.nio.FloatBuffer;
@@ -81,6 +83,74 @@ final class FrameRenderer implements AutoCloseable {
     }
 
     private final List<Still> stills = new ArrayList<>();
+
+    /** A canvas-sized picture drawn off screen, for transitions. */
+    static final class Target {
+        private int texture;
+        private int frameBuffer;
+    }
+
+    private final List<Target> targets = new ArrayList<>();
+    private int transitionProgram;
+    private Target empty;
+
+    Target newCanvas() {
+        Target t = new Target();
+        t.texture = newTarget(width, height);
+        t.frameBuffer = newFrameBuffer(t.texture);
+        targets.add(t);
+        into(t);
+        screen();
+        return t;
+    }
+
+    /** Draws go into {@code target}, cleared to transparent, until {@link #screen}. */
+    void into(Target target) {
+        GLES20.glBindFramebuffer(GLES20.GL_FRAMEBUFFER, target.frameBuffer);
+        GLES20.glViewport(0, 0, width, height);
+        GLES20.glClearColor(0f, 0f, 0f, 0f);
+        GLES20.glClear(GLES20.GL_COLOR_BUFFER_BIT);
+        GLES20.glEnable(GLES20.GL_BLEND);
+        GLES20.glBlendFunc(GLES20.GL_ONE, GLES20.GL_ONE_MINUS_SRC_ALPHA);
+    }
+
+    void screen() {
+        GLES20.glBindFramebuffer(GLES20.GL_FRAMEBUFFER, 0);
+        GLES20.glViewport(0, 0, width, height);
+        GLES20.glEnable(GLES20.GL_BLEND);
+        GLES20.glBlendFunc(GLES20.GL_ONE, GLES20.GL_ONE_MINUS_SRC_ALPHA);
+    }
+
+    /** Draws a transition over the frame. A null side is empty. Call {@link #prepareTransitions} first. */
+    void drawTransition(Target from, Target to, Effects.Phase phase) {
+        float[] values = new float[Transition.UNIFORMS];
+        Transition.uniforms(phase.effect, phase.progress, width, height, values);
+        int p = transitionProgram;
+        positions.position(0);
+        positions.put(new float[]{-1, -1, 1, -1, -1, 1, 1, 1}).position(0);
+        uvs.position(0);
+        uvs.put(new float[]{0, 0, 1, 0, 0, 1, 1, 1}).position(0);
+        use(p, GLES20.GL_TEXTURE_2D, (from == null ? empty : from).texture, identity, positions, uvs, 1f);
+        GLES20.glActiveTexture(GLES20.GL_TEXTURE1);
+        GLES20.glBindTexture(GLES20.GL_TEXTURE_2D, (to == null ? empty : to).texture);
+        GLES20.glActiveTexture(GLES20.GL_TEXTURE0);
+        GLES20.glUniform1i(GLES20.glGetUniformLocation(p, "uFrom"), 0);
+        GLES20.glUniform1i(GLES20.glGetUniformLocation(p, "uTo"), 1);
+        GLES20.glUniform2f(GLES20.glGetUniformLocation(p, "uSize"), width, height);
+        GLES20.glUniform1f(GLES20.glGetUniformLocation(p, "uEffect"), values[0]);
+        GLES20.glUniform1f(GLES20.glGetUniformLocation(p, "uProgress"), values[1]);
+        GLES20.glUniform4f(GLES20.glGetUniformLocation(p, "uHole"), values[2], values[3], values[4], values[5]);
+        GLES20.glUniform1f(GLES20.glGetUniformLocation(p, "uTime"), values[6]);
+        GLES20.glUniform3f(GLES20.glGetUniformLocation(p, "uTint"), values[7], values[8], values[9]);
+        GLES20.glDrawArrays(GLES20.GL_TRIANGLE_STRIP, 0, 4);
+    }
+
+    void prepareTransitions() {
+        if (transitionProgram != 0) return;
+        // HLIB's shader takes its coordinates as vUv, which VERTEX provides.
+        transitionProgram = link(VERTEX, Transition.glsl());
+        empty = newCanvas();
+    }
 
     /** Where one decoder draws. */
     final class VideoTexture implements AutoCloseable {

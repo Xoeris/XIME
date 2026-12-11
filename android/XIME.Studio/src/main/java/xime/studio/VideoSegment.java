@@ -15,6 +15,7 @@ public final class VideoSegment {
     public final float speed;
     /** Below normal speed, make in-between frames instead of repeating them. */
     public final boolean smooth;
+    public Effects effects = Effects.NONE;
 
     public VideoSegment(Uri uri, long sourceInMs, long durationMs, float volume) {
         this(uri, sourceInMs, durationMs, volume, Transform.IDENTITY);

@@ -11,6 +11,8 @@ import android.net.Uri;
 import android.os.Build;
 import android.view.Surface;
 
+import hlib.imaging.Transition;
+
 import java.io.BufferedInputStream;
 import java.io.BufferedOutputStream;
 import java.io.DataInputStream;
@@ -260,7 +262,21 @@ public final class TimelineExporter {
             long totalFrames = Math.max(1, totalMs * o.frameRate / 1000);
             long frame = 0;
             long segmentStartMs = 0;
-            for (VideoSegment segment : segments) {
+            boolean effects = false;
+            for (VideoSegment segment : segments) effects |= segment.effects != Effects.NONE;
+            for (VisualLayer layer : layers) effects |= layer.effects != Effects.NONE;
+            // The item being transitioned, the last frame of the clip before, and of this clip.
+            FrameRenderer.Target item = null, before = null, tail = null;
+            Map<VisualLayer, FrameRenderer.Target> layerTails = new HashMap<>();
+            if (effects) {
+                renderer.prepareTransitions();
+                item = renderer.newCanvas();
+                before = renderer.newCanvas();
+                tail = renderer.newCanvas();
+            }
+            for (int index = 0; index < segments.size(); index++) {
+                VideoSegment segment = segments.get(index);
+                boolean keepTail = index + 1 < segments.size() && segments.get(index + 1).effects.between != 0;
                 long segmentEndMs = segmentStartMs + segment.durationMs;
                 try (ClipFrames clip = new ClipFrames(segment.uri, segment.sourceInMs, renderer)) {
                     for (; frame < totalFrames && frame * 1000 / o.frameRate < segmentEndMs; frame++) {
@@ -273,33 +289,71 @@ public final class TimelineExporter {
                         // Decoding comes before begin(): keeping a frame for interpolation draws off screen.
                         if (interpolate) clip.bracket(sourceUs);
                         else clip.advanceTo(sourceUs, intervalUs);
-                        renderer.begin();
-                        if (interpolate) clip.drawBetween(sourceUs, segment.transform);
-                        else clip.draw(segment.transform);
                         long timelineMs = timelineUs / 1000;
+                        Effects.Phase phase = segment.effects.at(intoUs / 1000, segment.durationMs);
+                        renderer.begin();
+                        if (keepTail) {
+                            renderer.into(tail);
+                            if (interpolate) clip.drawBetween(sourceUs, segment.transform);
+                            else clip.draw(segment.transform);
+                            renderer.screen();
+                        }
+                        if (phase != null) {
+                            renderer.into(item);
+                            if (interpolate) clip.drawBetween(sourceUs, segment.transform);
+                            else clip.draw(segment.transform);
+                            renderer.screen();
+                            drawPhase(renderer, phase, item, index > 0 ? before : null);
+                        } else if (interpolate) {
+                            clip.drawBetween(sourceUs, segment.transform);
+                        } else {
+                            clip.draw(segment.transform);
+                        }
                         for (VisualLayer layer : layers) {
                             boolean visible = timelineMs >= layer.startMs
                                     && timelineMs < layer.startMs + layer.durationMs;
                             if (!visible) {
                                 ClipFrames done = overlays.remove(layer);
                                 if (done != null) done.close();
-                            } else if (layer.bitmap != null) {
-                                renderer.drawPicture(layer.bitmap, layer.sizing, layer.transform);
-                            } else {
-                                ClipFrames overlay = overlays.get(layer);
+                                continue;
+                            }
+                            ClipFrames overlay = null;
+                            if (layer.bitmap == null) {
+                                overlay = overlays.get(layer);
                                 if (overlay == null) {
                                     long into = timelineMs - layer.startMs;
                                     overlay = new ClipFrames(layer.video, layer.sourceInMs + into, renderer);
                                     overlays.put(layer, overlay);
                                 }
                                 overlay.advanceTo((layer.sourceInMs - layer.startMs) * 1000 + timelineUs, intervalUs);
-                                overlay.draw(layer.transform);
+                            }
+                            if (followed(layers, layer)) {
+                                FrameRenderer.Target kept = layerTails.get(layer);
+                                if (kept == null) layerTails.put(layer, kept = renderer.newCanvas());
+                                renderer.into(kept);
+                                drawLayer(renderer, layer, overlay);
+                                renderer.screen();
+                            }
+                            Effects.Phase effect = layer.effects.at(timelineMs - layer.startMs, layer.durationMs);
+                            if (effect == null) {
+                                drawLayer(renderer, layer, overlay);
+                            } else {
+                                renderer.into(item);
+                                drawLayer(renderer, layer, overlay);
+                                renderer.screen();
+                                VisualLayer previous = previous(layers, layer);
+                                drawPhase(renderer, effect, item, previous == null ? null : layerTails.get(previous));
                             }
                         }
                         renderer.end(timelineUs);
                         out.drain(false, cancelled);
                         progress.onProgress(AUDIO_SHARE + (1 - AUDIO_SHARE) * frame / totalFrames);
                     }
+                }
+                if (keepTail) {
+                    FrameRenderer.Target swap = before;
+                    before = tail;
+                    tail = swap;
                 }
                 segmentStartMs = segmentEndMs;
             }
@@ -316,6 +370,32 @@ public final class TimelineExporter {
             if (out.muxer != null) out.muxer.release();
             if (out.audio != null) out.audio.close();
         }
+    }
+
+    private static void drawPhase(FrameRenderer renderer, Effects.Phase phase, FrameRenderer.Target item,
+                                  FrameRenderer.Target before) {
+        if (phase.role == Transition.ROLE_OUT) renderer.drawTransition(item, null, phase);
+        else renderer.drawTransition(phase.role == Transition.ROLE_BETWEEN ? before : null, item, phase);
+    }
+
+    private static void drawLayer(FrameRenderer renderer, VisualLayer layer, ClipFrames frames) {
+        if (frames == null) renderer.drawPicture(layer.bitmap, layer.sizing, layer.transform);
+        else frames.draw(layer.transform);
+    }
+
+    /** The layer that ends where this one starts: what its transition comes from. */
+    private static VisualLayer previous(List<VisualLayer> layers, VisualLayer next) {
+        for (VisualLayer layer : layers) {
+            if (layer != next && Math.abs(layer.startMs + layer.durationMs - next.startMs) <= 100) return layer;
+        }
+        return null;
+    }
+
+    private static boolean followed(List<VisualLayer> layers, VisualLayer layer) {
+        for (VisualLayer next : layers) {
+            if (next.effects.between != 0 && previous(layers, next) == layer) return true;
+        }
+        return false;
     }
 
     /** Decodes one video and keeps its texture on the frame that belongs to the asked source time. */
