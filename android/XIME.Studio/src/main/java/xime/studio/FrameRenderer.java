@@ -16,6 +16,7 @@ import android.os.Handler;
 import android.os.HandlerThread;
 import android.view.Surface;
 
+import hlib.imaging.Editing;
 import hlib.imaging.Transition;
 
 import java.nio.ByteBuffer;
@@ -40,12 +41,21 @@ final class FrameRenderer implements AutoCloseable {
             + "uniform mat4 uTex;\n"
             + "varying vec2 vUv;\n"
             + "void main() { gl_Position = vec4(aPos, 0.0, 1.0); vUv = (uTex * vec4(aUv, 0.0, 1.0)).xy; }\n";
-    private static final String VIDEO_FRAGMENT = "#extension GL_OES_EGL_image_external : require\n"
-            + "precision mediump float;\n"
-            + "varying vec2 vUv;\n"
-            + "uniform samplerExternalOES uFrame;\n"
-            + "uniform float uAlpha;\n"
-            + "void main() { gl_FragColor = vec4(texture2D(uFrame, vUv).rgb, 1.0) * uAlpha; }\n";
+    /** Enlarged video is resampled with HLIB's sharp filter; uTexel is zero otherwise. */
+    private static String videoFragment() {
+        return "#extension GL_OES_EGL_image_external : require\n"
+                + "precision highp float;\n"
+                + "varying vec2 vUv;\n"
+                + "uniform samplerExternalOES uFrame;\n"
+                + "uniform float uAlpha;\n"
+                + "uniform vec2 uTexel;\n"
+                + "vec4 sourceAt(vec2 uv) { return texture2D(uFrame, uv); }\n"
+                + Editing.scaleGlsl()
+                + "void main() {\n"
+                + "  vec4 c = uTexel.x > 0.0 ? sharpAt(vUv, uTexel) : sourceAt(vUv);\n"
+                + "  gl_FragColor = vec4(c.rgb, 1.0) * uAlpha;\n"
+                + "}\n";
+    }
     // Android bitmaps are premultiplied, so opacity scales all four channels.
     private static final String PICTURE_FRAGMENT = "precision mediump float;\n"
             + "varying vec2 vUv;\n"
@@ -212,7 +222,7 @@ final class FrameRenderer implements AutoCloseable {
         eglSurface = EGL14.eglCreateWindowSurface(display, configs[0], encoderInput, new int[]{EGL14.EGL_NONE}, 0);
         check(EGL14.eglMakeCurrent(display, eglSurface, eglSurface, context), "eglMakeCurrent");
 
-        videoProgram = link(VERTEX, VIDEO_FRAGMENT);
+        videoProgram = link(VERTEX, videoFragment());
         pictureProgram = link(VERTEX, PICTURE_FRAGMENT);
         Matrix.setIdentityM(identity, 0);
         callbacks.start();
@@ -241,8 +251,15 @@ final class FrameRenderer implements AutoCloseable {
         boolean sideways = rotation == 90 || rotation == 270;
         float[] size = Placement.size(Placement.Sizing.FIT, sideways ? videoHeight : videoWidth,
                 sideways ? videoWidth : videoHeight, width, height, transform.scale);
+        // Sharpen only when the picture is drawn larger than the video is.
+        boolean enlarged = Math.max(size[0], size[1]) > Math.max(videoWidth, videoHeight) * 1.02f;
+        int texel = GLES20.glGetUniformLocation(videoProgram, "uTexel");
+        GLES20.glUseProgram(videoProgram);
+        if (enlarged) GLES20.glUniform2f(texel, 1f / videoWidth, 1f / videoHeight);
         quad(videoProgram, GLES11Ext.GL_TEXTURE_EXTERNAL_OES, video.texture, video.matrix, size, upright(rotation),
                 transform);
+        GLES20.glUseProgram(videoProgram);
+        GLES20.glUniform2f(texel, 0f, 0f);
     }
 
     /** Texture coordinates for the corners (bottom-left, bottom-right, top-left, top-right) of an upright frame. */
@@ -267,7 +284,7 @@ final class FrameRenderer implements AutoCloseable {
         boolean sideways = rotation == 90 || rotation == 270;
         int w = sideways ? videoHeight : videoWidth;
         int h = sideways ? videoWidth : videoHeight;
-        float full = Math.min(1f, 1920f / Math.max(w, h));
+        float full = Math.min(1f, Math.max(1920f, Math.max(width, height)) / Math.max(w, h));
         float small = Math.min(1f, MotionField.MAX_SIDE / (float) Math.max(w, h));
         Still still = into;
         if (still == null) {

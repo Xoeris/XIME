@@ -15,8 +15,8 @@ android {
         externalNativeBuild {
             cmake {
                 arguments "-DHLIB_BUILD_TESTS=OFF", "-DHLIB_BUILD_ENGINE=OFF", "-DHLIB_BUILD_CODEEDITOR=OFF",
-                        "-DHLIB_BUILD_IMAGING=OFF", "-DHLIB_BUILD_AUDIO=ON", "-DHLIB_BUILD_IMAGING_TRANSITION=ON", "-DANDROID_STL=c++_static"
-                targets "hlib_audio_jni", "hlib_imaging_transition_jni"
+                        "-DHLIB_BUILD_IMAGING=OFF", "-DHLIB_BUILD_AUDIO=ON", "-DHLIB_BUILD_IMAGING_TRANSITION=ON", "-DHLIB_BUILD_IMAGING_EDITING=ON", "-DANDROID_STL=c++_static"
+                targets "hlib_audio_jni", "hlib_imaging_transition_jni", "hlib_imaging_editing_jni"
             }
         }
     }
