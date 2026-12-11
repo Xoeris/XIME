@@ -56,7 +56,7 @@ public class VideoView extends FrameLayout implements TextureView.SurfaceTexture
 
     private Bitmap mPrevFrame;
     private Bitmap mCurrFrame;
-    private Bitmap mCaptureBuffer;
+    private Bitmap mSpareFrame;
     private ByteBuffer mPrevPixelBuffer;
     private ByteBuffer mCurrPixelBuffer;
 
@@ -70,6 +70,10 @@ public class VideoView extends FrameLayout implements TextureView.SurfaceTexture
     private static final int MESH_WIDTH = 12;
     private static final int MESH_HEIGHT = 12;
     private static final int INTERPOLATION_HEIGHT = 240;
+    private static final int MIN_INTERPOLATION_HEIGHT = 96;
+    private volatile int mInterpHeight = INTERPOLATION_HEIGHT;
+    private long mCostEmaNanos = 0;
+    private int mHeadroomFrames = 0;
 
     private RifeFrameInterpolator mRifeInterpolator;
     private ExecutorService mInferenceExecutor;
@@ -284,7 +288,7 @@ public class VideoView extends FrameLayout implements TextureView.SurfaceTexture
             mTransformMatrix.reset();
             if (mPrevFrame != null) { mPrevFrame.recycle(); mPrevFrame = null; }
             if (mCurrFrame != null) { mCurrFrame.recycle(); mCurrFrame = null; }
-            if (mCaptureBuffer != null) { mCaptureBuffer.recycle(); mCaptureBuffer = null; }
+            if (mSpareFrame != null) { mSpareFrame.recycle(); mSpareFrame = null; }
             if (mMidFrame != null) { mMidFrame.recycle(); mMidFrame = null; }
             mMidFrameGeneration = -1;
             mPrevPixelBuffer = null;
@@ -451,37 +455,52 @@ public class VideoView extends FrameLayout implements TextureView.SurfaceTexture
 
     @Override
     public void onSurfaceTextureUpdated(@NonNull SurfaceTexture surface) {
-        if (!mIsInterpolating || mIsCapturing) return;
+        if (!mIsInterpolating) return;
 
+        // Measure the source frame cadence on EVERY arrival, even when the
+        // capture thread is busy. Previously skipped frames made the measured
+        // duration double, so the blend alpha ramp was wrong and stuttered.
         long now = System.nanoTime();
         if (mLastHardwareFrameNanos != 0) {
             long delta = now - mLastHardwareFrameNanos;
-            mFrameDurationNanos = (long) (mFrameDurationNanos * 0.1 + delta * 0.9);
+            if (delta < 4_000_000L) delta = 4_000_000L;
+            if (delta > 250_000_000L) delta = 250_000_000L;
+            mFrameDurationNanos = (long) (mFrameDurationNanos * 0.8 + delta * 0.2);
         }
         mLastHardwareFrameNanos = now;
 
+        if (mIsCapturing) return;
         mIsCapturing = true;
         mCaptureHandler.post(() -> {
             try {
-                int h = INTERPOLATION_HEIGHT;
+                long t0 = System.nanoTime();
+                int h = mInterpHeight;
                 int w = (int) (h * ((float) mTextureView.getWidth() / mTextureView.getHeight()));
                 if (w <= 0 || h <= 0) return;
 
-                if (mCaptureBuffer == null || mCaptureBuffer.getWidth() != w || mCaptureBuffer.getHeight() != h) {
-                    if (mCaptureBuffer != null) mCaptureBuffer.recycle();
-                    mCaptureBuffer = Bitmap.createBitmap(w, h, Bitmap.Config.RGB_565);
-                    mPrevPixelBuffer = null;
-                    mCurrPixelBuffer = null;
-                    mHasMotionField = false;
+                synchronized (this) {
+                    if (mSpareFrame == null || mSpareFrame.getWidth() != w || mSpareFrame.getHeight() != h) {
+                        if (mSpareFrame != null) mSpareFrame.recycle();
+                        mSpareFrame = Bitmap.createBitmap(w, h, Bitmap.Config.RGB_565);
+                        // Size changed: old frames are incompatible, restart the pair.
+                        if (mPrevFrame != null) { mPrevFrame.recycle(); mPrevFrame = null; }
+                        if (mCurrFrame != null) { mCurrFrame.recycle(); mCurrFrame = null; }
+                        mPrevPixelBuffer = null;
+                        mCurrPixelBuffer = null;
+                        mHasMotionField = false;
+                    }
                 }
+                Bitmap target = mSpareFrame;
+                if (target == null) return;
 
-                mTextureView.getBitmap(mCaptureBuffer);
+                // Reuses a pooled bitmap: no per-frame allocation / GC churn.
+                mTextureView.getBitmap(target);
 
                 if (mCurrPixelBuffer == null || mCurrPixelBuffer.capacity() < w * h * 2) {
                     mCurrPixelBuffer = ByteBuffer.allocateDirect(w * h * 2).order(ByteOrder.nativeOrder());
                 }
                 mCurrPixelBuffer.rewind();
-                mCaptureBuffer.copyPixelsToBuffer(mCurrPixelBuffer);
+                target.copyPixelsToBuffer(mCurrPixelBuffer);
                 mCurrPixelBuffer.rewind();
 
                 Bitmap prevForInference = null;
@@ -489,10 +508,10 @@ public class VideoView extends FrameLayout implements TextureView.SurfaceTexture
                 long generation;
 
                 synchronized (this) {
-                    Bitmap oldPrev = mPrevFrame;
+                    // Rotate the pool: spare -> curr -> prev -> spare.
+                    mSpareFrame = mPrevFrame;
                     mPrevFrame = mCurrFrame;
-                    mCurrFrame = Bitmap.createBitmap(mCaptureBuffer);
-                    if (oldPrev != null) oldPrev.recycle();
+                    mCurrFrame = target;
 
                     ByteBuffer temp = mPrevPixelBuffer;
                     mPrevPixelBuffer = mCurrPixelBuffer;
@@ -520,10 +539,41 @@ public class VideoView extends FrameLayout implements TextureView.SurfaceTexture
                         && mInferenceInFlight.compareAndSet(false, true)) {
                     submitInference(prevForInference, currForInference, generation);
                 }
+
+                adaptInterpolationQuality(System.nanoTime() - t0);
+            } catch (RuntimeException e) {
+                Log.w(TAG, "Interpolation capture skipped", e);
             } finally {
                 mIsCapturing = false;
             }
         });
+    }
+
+    /**
+     * Keeps capture + motion estimation inside a share of the frame budget.
+     * High-resolution sources make the TextureView readback expensive; when the
+     * work no longer fits we drop the analysis resolution (the warp is still
+     * drawn at full view size), and raise it again when there is headroom.
+     */
+    private void adaptInterpolationQuality(long costNanos) {
+        mCostEmaNanos = mCostEmaNanos == 0 ? costNanos : (long) (mCostEmaNanos * 0.8 + costNanos * 0.2);
+        long budget = mFrameDurationNanos;
+        int old = mInterpHeight;
+        if (mCostEmaNanos > budget * 0.6 && mInterpHeight > MIN_INTERPOLATION_HEIGHT) {
+            mInterpHeight = Math.max(MIN_INTERPOLATION_HEIGHT, (mInterpHeight * 3) / 4 / 8 * 8);
+            mHeadroomFrames = 0;
+        } else if (mCostEmaNanos < budget * 0.2 && mInterpHeight < INTERPOLATION_HEIGHT) {
+            if (++mHeadroomFrames > 90) {
+                mInterpHeight = Math.min(INTERPOLATION_HEIGHT, (mInterpHeight * 4) / 3 / 8 * 8);
+                mHeadroomFrames = 0;
+            }
+        } else {
+            mHeadroomFrames = 0;
+        }
+        if (old != mInterpHeight) {
+            Log.d(TAG, "Interpolation analysis height " + old + " -> " + mInterpHeight
+                    + " (cost " + mCostEmaNanos / 1_000_000 + "ms, frame " + budget / 1_000_000 + "ms)");
+        }
     }
 
     private void submitInference(Bitmap prev, Bitmap curr, long generation) {
