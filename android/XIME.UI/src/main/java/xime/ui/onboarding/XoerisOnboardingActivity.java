@@ -856,8 +856,6 @@ public class XoerisOnboardingActivity extends Activity {
         // Only the page on screen keeps animating.
         void rest() {
             if (idleLoop != null) idleLoop.cancel();
-            // Pages far from the one on screen give their bitmaps back.
-            if (vector != null && Math.abs(pose - pageIndex()) > 1) vector.release();
         }
 
         private final Paint paint = new Paint(Paint.ANTI_ALIAS_FLAG);
@@ -868,30 +866,21 @@ public class XoerisOnboardingActivity extends Activity {
         private float sceneProgress;
         private float idle;
         private ValueAnimator idleLoop;
-        private VectorIllustration vector;
-        private boolean vectorMissing;
-        private long shownAt = android.os.SystemClock.uptimeMillis();
 
         MovaArt(Activity context, int pose) {
             super(context);
             this.pose = pose;
-            if (isMova) setOnClickListener(v -> bounce(this));
         }
 
         void animateEntrance() {
             animate().cancel();
-            setAlpha(0f);
             if (isMova) {
-                // Rises and settles each time its page is opened.
-                shownAt = android.os.SystemClock.uptimeMillis();
-                setScaleX(.9f);
-                setScaleY(.9f);
-                setTranslationY(dp(28));
-                animate().alpha(1f).scaleX(1f).scaleY(1f).translationY(0f).setDuration(620)
-                        .setInterpolator(new android.view.animation.OvershootInterpolator(1.1f)).start();
-            } else {
-                animate().alpha(1f).setDuration(420).start();
+                // MOVA's illustrations are still pictures.
+                setAlpha(1f);
+                return;
             }
+            setAlpha(0f);
+            animate().alpha(1f).setDuration(420).start();
             if ((pose >= 0 && pose <= 5) && !isMusify) {
                 if (idleLoop != null) idleLoop.cancel();
                 idleLoop = ValueAnimator.ofFloat(0f, 1f);
@@ -1044,7 +1033,7 @@ if (isMedialux) {
             return getResources().getDrawable(id, getTheme());
         }
 
-        /** Redesigned page art: one flat vector illustration per page (drawable mova_page_N), centred with a gentle bob. */
+        /** Redesigned page art: one flat vector illustration per page (drawable mova_page_N), centred and still. */
         private void drawMovaPage(Canvas c, float w, float h) {
             int id = getResources().getIdentifier("mova_page_" + (pose + 1), "drawable", getPackageName());
             if (id == 0) return;
@@ -1059,21 +1048,10 @@ if (isMedialux) {
                 pw = ph * ar;
                 if (pw > w) { pw = w; ph = pw / ar; }
             }
-            float bob = raster ? 0f : (float) Math.sin(idle * Math.PI * 2) * 3f;
             c.save();
-            c.translate((w - pw) / 2f, raster ? 0f : (h - ph) / 2f + bob);
-            if (vector == null && !vectorMissing) {
-                // The layered SVG (raw/mova_art_N) is what moves; the flat picture is the fallback.
-                int svg = getResources().getIdentifier("mova_art_" + (pose + 1), "raw", getPackageName());
-                if (svg != 0) vector = VectorIllustration.load(getResources(), svg);
-                vectorMissing = vector == null;
-            }
-            if (vector != null) {
-                vector.draw(c, pw, ph, (android.os.SystemClock.uptimeMillis() - shownAt) / 1000f);
-            } else {
-                d.setBounds(0, 0, (int) pw, (int) ph);
-                d.draw(c);
-            }
+            c.translate((w - pw) / 2f, raster ? 0f : (h - ph) / 2f);
+            d.setBounds(0, 0, (int) pw, (int) ph);
+            d.draw(c);
             c.restore();
         }
 
