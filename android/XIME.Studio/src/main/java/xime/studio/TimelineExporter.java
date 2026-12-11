@@ -265,6 +265,9 @@ public final class TimelineExporter {
             boolean effects = false;
             for (VideoSegment segment : segments) effects |= segment.effects != Effects.NONE;
             for (VisualLayer layer : layers) effects |= layer.effects != Effects.NONE;
+            // The first frames of the clip and layers that a transition is heading into.
+            FrameRenderer.Target after = null;
+            Map<VisualLayer, FrameRenderer.Target> layerHeads = new HashMap<>();
             // The item being transitioned, the last frame of the clip before, and of this clip.
             FrameRenderer.Target item = null, before = null, tail = null;
             Map<VisualLayer, FrameRenderer.Target> layerTails = new HashMap<>();
@@ -273,10 +276,21 @@ public final class TimelineExporter {
                 item = renderer.newCanvas();
                 before = renderer.newCanvas();
                 tail = renderer.newCanvas();
+                after = renderer.newCanvas();
             }
             for (int index = 0; index < segments.size(); index++) {
                 VideoSegment segment = segments.get(index);
-                boolean keepTail = index + 1 < segments.size() && segments.get(index + 1).effects.between != 0;
+                VideoSegment next = index + 1 < segments.size() ? segments.get(index + 1) : null;
+                boolean keepTail = next != null && next.effects.between != 0;
+                long previousLength = index > 0 ? segments.get(index - 1).durationMs : 0;
+                if (keepTail) {
+                    try (ClipFrames first = new ClipFrames(next.uri, next.sourceInMs, renderer)) {
+                        first.advanceTo(next.sourceInMs * 1000, 1_000_000L / o.frameRate);
+                        renderer.into(after);
+                        first.draw(next.transform);
+                        renderer.screen();
+                    }
+                }
                 long segmentEndMs = segmentStartMs + segment.durationMs;
                 try (ClipFrames clip = new ClipFrames(segment.uri, segment.sourceInMs, renderer)) {
                     for (; frame < totalFrames && frame * 1000 / o.frameRate < segmentEndMs; frame++) {
@@ -290,7 +304,8 @@ public final class TimelineExporter {
                         if (interpolate) clip.bracket(sourceUs);
                         else clip.advanceTo(sourceUs, intervalUs);
                         long timelineMs = timelineUs / 1000;
-                        Effects.Phase phase = segment.effects.at(intoUs / 1000, segment.durationMs);
+                        Effects.Phase phase = segment.effects.at(intoUs / 1000, segment.durationMs, previousLength,
+                                keepTail ? next.effects.between : 0, keepTail ? next.durationMs : 0);
                         renderer.begin();
                         if (keepTail) {
                             renderer.into(tail);
@@ -303,7 +318,7 @@ public final class TimelineExporter {
                             if (interpolate) clip.drawBetween(sourceUs, segment.transform);
                             else clip.draw(segment.transform);
                             renderer.screen();
-                            drawPhase(renderer, phase, item, index > 0 ? before : null);
+                            drawPhase(renderer, phase, item, index > 0 ? before : null, after);
                         } else if (interpolate) {
                             clip.drawBetween(sourceUs, segment.transform);
                         } else {
@@ -327,22 +342,47 @@ public final class TimelineExporter {
                                 }
                                 overlay.advanceTo((layer.sourceInMs - layer.startMs) * 1000 + timelineUs, intervalUs);
                             }
-                            if (followed(layers, layer)) {
+                            if (following(layers, layer) != null) {
                                 FrameRenderer.Target kept = layerTails.get(layer);
                                 if (kept == null) layerTails.put(layer, kept = renderer.newCanvas());
                                 renderer.into(kept);
                                 drawLayer(renderer, layer, overlay);
                                 renderer.screen();
                             }
-                            Effects.Phase effect = layer.effects.at(timelineMs - layer.startMs, layer.durationMs);
+                            VisualLayer previous = previous(layers, layer);
+                            VisualLayer following = following(layers, layer);
+                            Effects.Phase effect = layer.effects.at(timelineMs - layer.startMs, layer.durationMs,
+                                    previous == null ? 0 : previous.durationMs,
+                                    following == null ? 0 : following.effects.between,
+                                    following == null ? 0 : following.durationMs);
                             if (effect == null) {
                                 drawLayer(renderer, layer, overlay);
                             } else {
                                 renderer.into(item);
                                 drawLayer(renderer, layer, overlay);
                                 renderer.screen();
-                                VisualLayer previous = previous(layers, layer);
-                                drawPhase(renderer, effect, item, previous == null ? null : layerTails.get(previous));
+                                FrameRenderer.Target head = null;
+                                if (effect.role == Transition.ROLE_BETWEEN_NEXT) {
+                                    head = layerHeads.get(following);
+                                    if (head == null) {
+                                        layerHeads.put(following, head = renderer.newCanvas());
+                                        if (following.bitmap != null) {
+                                            renderer.into(head);
+                                            drawLayer(renderer, following, null);
+                                            renderer.screen();
+                                        } else {
+                                            try (ClipFrames first = new ClipFrames(following.video, following.sourceInMs,
+                                                    renderer)) {
+                                                first.advanceTo(following.sourceInMs * 1000, intervalUs);
+                                                renderer.into(head);
+                                                drawLayer(renderer, following, first);
+                                                renderer.screen();
+                                            }
+                                        }
+                                    }
+                                }
+                                drawPhase(renderer, effect, item,
+                                        previous == null ? null : layerTails.get(previous), head);
                             }
                         }
                         renderer.end(timelineUs);
@@ -373,8 +413,9 @@ public final class TimelineExporter {
     }
 
     private static void drawPhase(FrameRenderer renderer, Effects.Phase phase, FrameRenderer.Target item,
-                                  FrameRenderer.Target before) {
+                                  FrameRenderer.Target before, FrameRenderer.Target after) {
         if (phase.role == Transition.ROLE_OUT) renderer.drawTransition(item, null, phase);
+        else if (phase.role == Transition.ROLE_BETWEEN_NEXT) renderer.drawTransition(item, after, phase);
         else renderer.drawTransition(phase.role == Transition.ROLE_BETWEEN ? before : null, item, phase);
     }
 
@@ -391,11 +432,12 @@ public final class TimelineExporter {
         return null;
     }
 
-    private static boolean followed(List<VisualLayer> layers, VisualLayer layer) {
+    /** The layer with a transition from this one, or null. */
+    private static VisualLayer following(List<VisualLayer> layers, VisualLayer layer) {
         for (VisualLayer next : layers) {
-            if (next.effects.between != 0 && previous(layers, next) == layer) return true;
+            if (next.effects.between != 0 && previous(layers, next) == layer) return next;
         }
-        return false;
+        return null;
     }
 
     /** Decodes one video and keeps its texture on the frame that belongs to the asked source time. */

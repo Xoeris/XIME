@@ -35,11 +35,15 @@ public final class Effects {
         }
     }
 
-    /** The effect running {@code offsetMs} into an item of {@code lengthMs}, or null. */
-    public Phase at(long offsetMs, long lengthMs) {
-        if (between == 0 && in == 0 && out == 0) return null;
+    /**
+     * The effect running {@code offsetMs} into an item of {@code lengthMs}, or null. {@code next} is the transition of
+     * the item after this one (0 for none).
+     */
+    public Phase at(long offsetMs, long lengthMs, long prevLengthMs, int next, long nextLengthMs) {
+        if (between == 0 && in == 0 && out == 0 && next == 0) return null;
         float[] result = new float[2];
-        int role = Transition.at(offsetMs, lengthMs, between, betweenMs, in, inMs, out, outMs, result);
+        int role = Transition.at(offsetMs, lengthMs, between, prevLengthMs, in, inMs, out, outMs, next, nextLengthMs,
+                result);
         return role == Transition.ROLE_NONE ? null : new Phase(role, (int) result[0], result[1]);
     }
 }
