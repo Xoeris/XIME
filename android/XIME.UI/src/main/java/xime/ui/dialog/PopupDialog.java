@@ -67,6 +67,9 @@ public class PopupDialog extends Dialog {
 
         // Message
         mMessageView = new TextView(context);
+        // XIME labels scroll on one line by default; a message has to be readable in full.
+        mMessageView.setSingleLine(false);
+        mMessageView.setEllipsize(null);
         mMessageView.setTextSize(15f);
         mMessageView.setTextColor(Color.WHITE);
         mMessageView.setGravity(Gravity.CENTER);
@@ -182,6 +185,43 @@ public class PopupDialog extends Dialog {
                 }
             });
         }
+    }
+
+    /** Adds a quieter text button under the main one, for "not now" style answers. */
+    public void setSecondaryButton(String text, Runnable listener) {
+        float density = getContext().getResources().getDisplayMetrics().density;
+        TextView button = new TextView(getContext());
+        button.setText(text);
+        button.setTextSize(14f);
+        button.setTextColor(Color.WHITE);
+        button.setTypeface(null, android.graphics.Typeface.BOLD);
+        button.setGravity(Gravity.CENTER);
+        button.setOnClickListener(v -> {
+            dismiss();
+            if (listener != null) listener.run();
+        });
+        ((ViewGroup) mActionButton.getParent()).addView(button, new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, (int) (44 * density)));
+    }
+
+    /**
+     * A popup with two answers that cannot be dismissed without picking one. Works from activities
+     * whose own theme is not a Material one.
+     */
+    public static PopupDialog showChoice(Activity activity, String title, String message,
+            String yes, Runnable onYes, String no, Runnable onNo) {
+        PopupDialog dialog = new PopupDialog(new android.view.ContextThemeWrapper(
+                activity, activity.getApplicationInfo().theme));
+        dialog.setTitle(title);
+        dialog.setMessage(message);
+        dialog.setActionButtonText(yes);
+        dialog.setOnActionClickListener(onYes);
+        dialog.setSecondaryButton(no, onNo);
+        dialog.setCancelable(false);
+        dialog.setToken(activity.getWindow().getDecorView().getWindowToken());
+        dialog.show();
+        Window.applyGlassToPanel(dialog.mCardLayout, activity.getWindow().getDecorView());
+        return dialog;
     }
 
     public static PopupDialog show(Context context, IBinder token, String title, String message, String buttonText, Runnable onConfirm) {
