@@ -85,6 +85,9 @@ public class XoerisOnboardingActivity extends Activity {
     /** Called once when onboarding ends, whether it was completed or skipped. */
     protected void onOnboardingFinished() { }
 
+    /** Called when the user finishes or skips. Run {@code proceed} to leave; a host may ask for things first. */
+    protected void onBeforeFinish(Runnable proceed) { proceed.run(); }
+
     protected final int pageIndex() { return pager.getCurrentPage(); }
 
     protected final int totalPageCount() { return featurePageCount() + 1 + hostPageCount(); }
@@ -691,6 +694,10 @@ public class XoerisOnboardingActivity extends Activity {
     }
 
     private void continueToLogin() {
+        onBeforeFinish(this::leaveOnboarding);
+    }
+
+    private void leaveOnboarding() {
         onOnboardingFinished();
         boolean hasAppLogin = loginActivityName != null && !loginActivityName.trim().isEmpty();
         if (!hasAppLogin && (mainActivityName == null || mainActivityName.trim().isEmpty())) {
@@ -849,6 +856,8 @@ public class XoerisOnboardingActivity extends Activity {
         // Only the page on screen keeps animating.
         void rest() {
             if (idleLoop != null) idleLoop.cancel();
+            // Pages far from the one on screen give their bitmaps back.
+            if (vector != null && Math.abs(pose - pageIndex()) > 1) vector.release();
         }
 
         private final Paint paint = new Paint(Paint.ANTI_ALIAS_FLAG);
@@ -859,7 +868,8 @@ public class XoerisOnboardingActivity extends Activity {
         private float sceneProgress;
         private float idle;
         private ValueAnimator idleLoop;
-        private final MovaIllustration living = new MovaIllustration();
+        private VectorIllustration vector;
+        private boolean vectorMissing;
         private long shownAt = android.os.SystemClock.uptimeMillis();
 
         MovaArt(Activity context, int pose) {
@@ -1052,9 +1062,14 @@ if (isMedialux) {
             float bob = raster ? 0f : (float) Math.sin(idle * Math.PI * 2) * 3f;
             c.save();
             c.translate((w - pw) / 2f, raster ? 0f : (h - ph) / 2f + bob);
-            if (d instanceof android.graphics.drawable.BitmapDrawable) {
-                float seconds = (android.os.SystemClock.uptimeMillis() - shownAt) / 1000f;
-                living.draw(c, ((android.graphics.drawable.BitmapDrawable) d).getBitmap(), pose, pw, ph, seconds);
+            if (vector == null && !vectorMissing) {
+                // The layered SVG (raw/mova_art_N) is what moves; the flat picture is the fallback.
+                int svg = getResources().getIdentifier("mova_art_" + (pose + 1), "raw", getPackageName());
+                if (svg != 0) vector = VectorIllustration.load(getResources(), svg);
+                vectorMissing = vector == null;
+            }
+            if (vector != null) {
+                vector.draw(c, pw, ph, (android.os.SystemClock.uptimeMillis() - shownAt) / 1000f);
             } else {
                 d.setBounds(0, 0, (int) pw, (int) ph);
                 d.draw(c);
