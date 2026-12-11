@@ -67,6 +67,36 @@ public class XoerisOnboardingActivity extends Activity {
     private final MovaArt[] artPages = new MovaArt[1 + MOVA_FEATURE_PAGES];
     private int accent = ACCENT_FALLBACK;
 
+    /** Number of pages the host app adds after the introduction. They share its pager and dots. */
+    protected int hostPageCount() { return 0; }
+
+    /** Content of one added page. It fills the area above the footer. */
+    protected View createHostPage(int index) { return new View(this); }
+
+    /** Fills the header above an added page. */
+    protected void bindHostHeader(LinearLayout header, int index) { }
+
+    /** Fills the footer below an added page. */
+    protected void bindHostFooter(LinearLayout footer, int index) { }
+
+    /** Pager position relative to the first added page; negative while still in the introduction. */
+    protected void onHostScroll(float position) { }
+
+    /** Called once when onboarding ends, whether it was completed or skipped. */
+    protected void onOnboardingFinished() { }
+
+    protected final int pageIndex() { return pager.getCurrentPage(); }
+
+    protected final int totalPageCount() { return featurePageCount() + 1 + hostPageCount(); }
+
+    protected final void goToPage(int page) { pager.setCurrentPage(page); }
+
+    /** Advances one page, or finishes onboarding from the last one. */
+    protected final void nextPage() { next(); }
+
+    /** Ends onboarding now and continues to sign-in. */
+    protected final void finishOnboarding() { continueToLogin(); }
+
     public static Intent intent(Activity context, Class<?> mainActivity, String appName) {
         return new Intent(context, XoerisOnboardingActivity.class)
                 .putExtra(EXTRA_MAIN_ACTIVITY, mainActivity.getName())
@@ -160,6 +190,12 @@ public class XoerisOnboardingActivity extends Activity {
         for (int pose = 0; pose <= featurePageCount(); pose++) {
             addArtPage(pose);
         }
+        for (int i = 0; i < hostPageCount(); i++) {
+            View page = createHostPage(i);
+            page.setLayoutParams(new ViewGroup.LayoutParams(
+                    ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
+            pager.addPage(page);
+        }
 
         skipButton = action("Skip", cardSurface, ink, 13);
         skipButton.setPadding(dp(16), 0, dp(16), 0);
@@ -196,6 +232,7 @@ public class XoerisOnboardingActivity extends Activity {
         if (skipButton == null || infoPanel == null) return;
         applySkip(pos);
         applyChrome(pos);
+        onHostScroll(pos - (featurePageCount() + 1));
         float frac = pos - Math.round(pos);
         float dist = Math.min(1f, Math.abs(frac) * 2f);
         for (View v : new View[] {infoPanel, topPanel}) {
@@ -214,6 +251,7 @@ public class XoerisOnboardingActivity extends Activity {
     private void applyChrome(float pos) {
         float r = !isMova ? 0f : Math.max(0f, 1f - Math.abs(pos - 4f));
         float c6 = Math.max(0f, Math.min(1f, pos - (featurePageCount() - 1)));
+        if (hostPageCount() > 0) c6 = Math.min(c6, Math.max(0f, 1f - (pos - featurePageCount())));
         rail.setAlpha(r);
         rail.setVisibility(r > .01f ? View.VISIBLE : View.GONE);
         // Shrink (not resize) the art so the pager width never changes mid-scroll; resizing re-anchors pages.
@@ -241,6 +279,7 @@ public class XoerisOnboardingActivity extends Activity {
         int lo = (int) Math.floor(Math.max(0f, Math.min(vis.length - 1f, pos)));
         int hi = Math.min(vis.length - 1, lo + 1);
         float a = vis[lo] + (vis[hi] - vis[lo]) * (Math.max(0f, Math.min(vis.length - 1f, pos)) - lo);
+        if (hostPageCount() > 0) a *= Math.max(0f, Math.min(1f, 1f - (pos - featurePageCount())));
         skipButton.setVisibility(a < .02f ? View.GONE : View.VISIBLE);
         skipButton.setAlpha(a);
         skipButton.setScaleX(.85f + .15f * a);
@@ -300,7 +339,19 @@ public class XoerisOnboardingActivity extends Activity {
         topPanel.setAlpha(1f);
         topPanel.setTranslationY(0f);
         applySkip(page);
-        showMovaPanel(page);
+        if (page > featurePageCount()) showHostPanel(page - featurePageCount() - 1);
+        else showMovaPanel(page);
+    }
+
+    private void showHostPanel(int index) {
+        topPanel.setVisibility(View.VISIBLE);
+        topPanel.setPadding(0, 0, 0, 0);
+        bindHostHeader(topPanel, index);
+        panelColor = 0;
+        infoPanel.setBackground(null);
+        infoPanel.setPadding(0, 0, 0, 0);
+        infoPanel.getLayoutParams().height = dp(66);
+        bindHostFooter(infoPanel, index);
     }
 
     /** MOVA pages 1-3 use the v7 / v2 / v3 layouts (left-aligned text, MOVA colours). */
@@ -517,7 +568,7 @@ public class XoerisOnboardingActivity extends Activity {
 
     /** Page dots for all pages (welcome included); the active pill slides from the previous page. */
     private LinearLayout pageDots(int page) {
-        final int n = featurePageCount() + 1, grey = Color.rgb(77, 77, 80);
+        final int n = totalPageCount(), grey = Color.rgb(77, 77, 80);
         final int prev = lastDotPage >= 0 && lastDotPage != page && lastDotPage < n ? lastDotPage : -1;
         lastDotPage = page;
         LinearLayout row = new LinearLayout(this);
@@ -529,8 +580,11 @@ public class XoerisOnboardingActivity extends Activity {
             boolean on = i == (prev >= 0 ? prev : page);
             bgs[i] = round(on ? accent : grey, dp(4));
             dots[i].setBackground(bgs[i]);
-            LinearLayout.LayoutParams p = new LinearLayout.LayoutParams(dp(on ? 22 : 8), dp(8));
-            p.rightMargin = dp(8);
+            // With added pages the dots sit closer so they all fit.
+            int size = hostPageCount() > 0 ? 6 : 8;
+            LinearLayout.LayoutParams p = new LinearLayout.LayoutParams(dp(on ? 22 : size), dp(8));
+            if (!on && size < 8) p.height = dp(size);
+            p.rightMargin = dp(size);
             row.addView(dots[i], p);
         }
         if (prev >= 0) {
@@ -540,8 +594,11 @@ public class XoerisOnboardingActivity extends Activity {
             a.setInterpolator(new android.view.animation.DecelerateInterpolator(1.6f));
             a.addUpdateListener(an -> {
                 float f = (float) an.getAnimatedValue();
-                dots[prev].getLayoutParams().width = dp(22 - 14 * f);
-                dots[page].getLayoutParams().width = dp(8 + 14 * f);
+                int size = hostPageCount() > 0 ? 6 : 8;
+                dots[prev].getLayoutParams().width = dp(22 - (22 - size) * f);
+                dots[page].getLayoutParams().width = dp(size + (22 - size) * f);
+                dots[prev].getLayoutParams().height = dp(8 - (8 - size) * f);
+                dots[page].getLayoutParams().height = dp(size + (8 - size) * f);
                 dots[prev].requestLayout();
                 dots[page].requestLayout();
                 bgs[prev].setColor((int) ev.evaluate(f, accent, grey));
@@ -554,7 +611,7 @@ public class XoerisOnboardingActivity extends Activity {
 
     private void next() {
         int page = pager.getCurrentPage();
-        if (page < featurePageCount()) pager.setCurrentPage(page + 1);
+        if (page < totalPageCount() - 1) pager.setCurrentPage(page + 1);
         else continueToLogin();
     }
 
@@ -596,6 +653,7 @@ public class XoerisOnboardingActivity extends Activity {
     }
 
     private void continueToLogin() {
+        onOnboardingFinished();
         boolean hasAppLogin = loginActivityName != null && !loginActivityName.trim().isEmpty();
         if (!hasAppLogin && (mainActivityName == null || mainActivityName.trim().isEmpty())) {
             finish();
@@ -620,6 +678,7 @@ public class XoerisOnboardingActivity extends Activity {
     @Override
     public boolean dispatchKeyEvent(KeyEvent event) {
         if (restartOnR && event.getAction() == KeyEvent.ACTION_DOWN
+                && !(getCurrentFocus() instanceof android.widget.EditText)
                 && event.getKeyCode() == KeyEvent.KEYCODE_R && event.getRepeatCount() == 0) {
             restartApp();
             return true;
