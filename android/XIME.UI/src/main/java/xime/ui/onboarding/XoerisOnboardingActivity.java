@@ -305,7 +305,7 @@ public class XoerisOnboardingActivity extends Activity {
         final boolean top = topPanel.getVisibility() == View.VISIBLE;
         if (panelMorph != null) panelMorph.cancel();
         panelMorph = ValueAnimator.ofFloat(0f, 1f);
-        panelMorph.setDuration(420);
+        panelMorph.setDuration(560);
         panelMorph.setInterpolator(new android.view.animation.DecelerateInterpolator(1.6f));
         panelMorph.addUpdateListener(an -> {
             float f = (float) an.getAnimatedValue();
@@ -313,10 +313,12 @@ public class XoerisOnboardingActivity extends Activity {
             infoPanel.setLayoutParams(lp);
             bg.setColor((int) ev.evaluate(f, c0, c1));
             float a = Math.max(0f, (f - .3f) / .7f);
-            for (int i = 0; i < infoPanel.getChildCount(); i++) {
+            int n = infoPanel.getChildCount();
+            for (int i = 0; i < n; i++) {
                 View child = infoPanel.getChildAt(i);
-                child.setAlpha(a);
-                child.setTranslationY((1f - a) * dp(14));
+                float own = Math.max(0f, Math.min(1f, (f - .15f - .4f * i / Math.max(1, n)) / .45f));
+                child.setAlpha(own);
+                child.setTranslationY((1f - own) * dp(26));
             }
             if (top) { topPanel.setAlpha(a); topPanel.setTranslationY((a - 1f) * dp(14)); }
         });
@@ -324,6 +326,9 @@ public class XoerisOnboardingActivity extends Activity {
     }
 
     private void showPanelContent(int page) {
+        for (int i = 0; i < artPages.length; i++) {
+            if (i != page && artPages[i] != null) artPages[i].rest();
+        }
         if (page >= 0 && page < artPages.length && artPages[page] != null) {
             artPages[page].animateEntrance();
         }
@@ -341,6 +346,10 @@ public class XoerisOnboardingActivity extends Activity {
         applySkip(page);
         if (page > featurePageCount()) showHostPanel(page - featurePageCount() - 1);
         else showMovaPanel(page);
+        if (isMova) {
+            addPressAnimation(topPanel);
+            addPressAnimation(infoPanel);
+        }
     }
 
     private void showHostPanel(int index) {
@@ -548,6 +557,35 @@ public class XoerisOnboardingActivity extends Activity {
                 skipToHome();
                 return true;
             });
+        }
+    }
+
+    /** A quick springy press, used to answer taps. */
+    protected static void bounce(View view) {
+        view.setScaleX(.92f);
+        view.setScaleY(.92f);
+        view.animate().scaleX(1f).scaleY(1f).setStartDelay(0).setDuration(420)
+                .setInterpolator(new android.view.animation.OvershootInterpolator(3f)).start();
+    }
+
+    /** Makes everything tappable under {@code view} shrink while pressed and spring back. */
+    protected static void addPressAnimation(View view) {
+        if (view.hasOnClickListeners() && !(view instanceof MovaArt)) {
+            view.setOnTouchListener((v, event) -> {
+                int action = event.getActionMasked();
+                if (action == android.view.MotionEvent.ACTION_DOWN) {
+                    v.animate().scaleX(.93f).scaleY(.93f).setDuration(90).start();
+                } else if (action == android.view.MotionEvent.ACTION_UP) {
+                    bounce(v);
+                } else if (action == android.view.MotionEvent.ACTION_CANCEL) {
+                    v.animate().scaleX(1f).scaleY(1f).setDuration(120).start();
+                }
+                return false;
+            });
+        }
+        if (view instanceof ViewGroup) {
+            ViewGroup group = (ViewGroup) view;
+            for (int i = 0; i < group.getChildCount(); i++) addPressAnimation(group.getChildAt(i));
         }
     }
 
@@ -808,6 +846,11 @@ public class XoerisOnboardingActivity extends Activity {
 
     /** MOVA illustrations for daily planning, mood check-ins, and focused work. */
     private final class MovaArt extends View {
+        // Only the page on screen keeps animating.
+        void rest() {
+            if (idleLoop != null) idleLoop.cancel();
+        }
+
         private final Paint paint = new Paint(Paint.ANTI_ALIAS_FLAG);
         private final int pose;
         private ValueAnimator timerEntrance;
@@ -816,16 +859,29 @@ public class XoerisOnboardingActivity extends Activity {
         private float sceneProgress;
         private float idle;
         private ValueAnimator idleLoop;
+        private final MovaIllustration living = new MovaIllustration();
+        private long shownAt = android.os.SystemClock.uptimeMillis();
 
         MovaArt(Activity context, int pose) {
             super(context);
             this.pose = pose;
+            if (isMova) setOnClickListener(v -> bounce(this));
         }
 
         void animateEntrance() {
             animate().cancel();
             setAlpha(0f);
-            animate().alpha(1f).setDuration(420).start();
+            if (isMova) {
+                // Rises and settles each time its page is opened.
+                shownAt = android.os.SystemClock.uptimeMillis();
+                setScaleX(.9f);
+                setScaleY(.9f);
+                setTranslationY(dp(28));
+                animate().alpha(1f).scaleX(1f).scaleY(1f).translationY(0f).setDuration(620)
+                        .setInterpolator(new android.view.animation.OvershootInterpolator(1.1f)).start();
+            } else {
+                animate().alpha(1f).setDuration(420).start();
+            }
             if ((pose >= 0 && pose <= 5) && !isMusify) {
                 if (idleLoop != null) idleLoop.cancel();
                 idleLoop = ValueAnimator.ofFloat(0f, 1f);
@@ -994,10 +1050,15 @@ if (isMedialux) {
                 if (pw > w) { pw = w; ph = pw / ar; }
             }
             float bob = raster ? 0f : (float) Math.sin(idle * Math.PI * 2) * 3f;
-            d.setBounds(0, 0, (int) pw, (int) ph);
             c.save();
             c.translate((w - pw) / 2f, raster ? 0f : (h - ph) / 2f + bob);
-            d.draw(c);
+            if (d instanceof android.graphics.drawable.BitmapDrawable) {
+                float seconds = (android.os.SystemClock.uptimeMillis() - shownAt) / 1000f;
+                living.draw(c, ((android.graphics.drawable.BitmapDrawable) d).getBitmap(), pose, pw, ph, seconds);
+            } else {
+                d.setBounds(0, 0, (int) pw, (int) ph);
+                d.draw(c);
+            }
             c.restore();
         }
 
