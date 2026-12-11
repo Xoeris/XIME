@@ -3,6 +3,8 @@ project("lucine-interpolator")
 
 # --- Existing classical motion-compensation lib (unchanged) ---
 add_library(lucine-interpolator SHARED lucine-interpolator.c)
+# Motion search runs once per video frame; unoptimized (the default for debug builds) it cannot keep up.
+target_compile_options(lucine-interpolator PRIVATE -O3)
 
 find_library(log-lib log)
 
