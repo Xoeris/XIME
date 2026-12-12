@@ -6,6 +6,7 @@ import android.graphics.BitmapShader;
 import android.graphics.Canvas;
 import android.graphics.Color;
 import android.graphics.Paint;
+import android.graphics.Path;
 import android.graphics.RuntimeShader;
 import android.graphics.Shader;
 import android.os.Build;
@@ -23,11 +24,17 @@ final class PixelScan extends View {
     private RuntimeShader shader;
     private final Paint paint = new Paint();
     private long start;
+    private Path shape;
 
     /** {@code cover} is the colour behind the icon, which hides it until the front passes. */
     PixelScan(Context context, int cover, int tint) {
         super(context);
         if (Build.VERSION.SDK_INT >= 33) prepare(cover, tint);
+    }
+
+    /** Keeps the effect inside {@code path}, given in this view's coordinates. */
+    void clipTo(Path path) {
+        shape = path;
     }
 
     static boolean supported() {
@@ -58,6 +65,7 @@ final class PixelScan extends View {
     private void frame(Canvas canvas, float time) {
         shader.setFloatUniform("size", getWidth(), getHeight());
         shader.setFloatUniform("time", time);
+        if (shape != null) canvas.clipPath(shape);
         canvas.drawRect(0, 0, getWidth(), getHeight(), paint);
     }
 
@@ -66,7 +74,7 @@ final class PixelScan extends View {
             + "uniform float2 size;\n"
             + "uniform float time;\n"
             + "uniform float3 tint;\n"
-            + "const float ROWS = 36.0;\n"
+            + "const float ROWS = 24.0;\n"
             + "float hash(vec2 p) {\n"
             + "    vec3 q = fract(vec3(p.xyx) * vec3(0.1031, 0.1030, 0.0973));\n"
             + "    q += dot(q, q.yzx + 33.33);\n"
@@ -139,9 +147,7 @@ final class PixelScan extends View {
             + "    float haze = exp(-abs(px.x - frontPx) / (size.x * 0.045));\n"
             + "    vec3 light = tint * (tight * 0.45 + min(wide * 0.16, 0.8) + haze * 0.28) + vec3(1.0) * tight * tight * 0.10;\n"
             + "    float fade = 1.0 - smoothstep(1.05, 1.15, time);\n"
-            + "    vec2 uv = px / size;\n"
-            + "    vec2 edge = smoothstep(0.0, 0.18, uv) * smoothstep(0.0, 0.18, 1.0 - uv);\n"
-            + "    col.rgb += light * (1.0 - e * 0.7) * fade * edge.x * edge.y;\n"
+            + "    col.rgb += light * (1.0 - e * 0.7) * fade;\n"
             + "    return half4(col * fade);\n"
             + "}\n";
 }

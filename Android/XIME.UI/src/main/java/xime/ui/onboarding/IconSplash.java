@@ -15,6 +15,10 @@ import androidx.appcompat.widget.SwitchCompat;
 import java.util.ArrayList;
 import java.util.List;
 import android.content.Intent;
+import android.graphics.Path;
+import android.graphics.drawable.AdaptiveIconDrawable;
+import android.graphics.drawable.Drawable;
+import android.os.Build;
 import android.view.Gravity;
 import android.widget.FrameLayout;
 import android.widget.ImageView;
@@ -111,8 +115,13 @@ public final class IconSplash {
         if (PixelScan.supported()) {
             int accent = activity.getResources().getIdentifier("xoeris_accent", "color", activity.getPackageName());
             PixelScan scan = new PixelScan(activity, BACKGROUND, accent != 0 ? activity.getColor(accent) : 0xFFFFFFFF);
-            int area = Math.round(200 * dp);
-            root.addView(scan, new FrameLayout.LayoutParams(area, area, Gravity.CENTER));
+            // Exactly over the icon and cut to its shape, so the effect is never larger than the icon.
+            Drawable drawable = icon.getDrawable();
+            if (Build.VERSION.SDK_INT >= 26 && drawable instanceof AdaptiveIconDrawable) {
+                drawable.setBounds(0, 0, size, size);
+                scan.clipTo(new Path(((AdaptiveIconDrawable) drawable).getIconMask()));
+            }
+            root.addView(scan, new FrameLayout.LayoutParams(size, size, Gravity.CENTER));
         } else {
             icon.setAlpha(0f);
             icon.animate().alpha(1f).setDuration(600L).start();
