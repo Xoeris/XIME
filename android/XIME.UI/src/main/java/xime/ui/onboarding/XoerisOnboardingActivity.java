@@ -498,8 +498,18 @@ public class XoerisOnboardingActivity extends Activity {
             subP9.topMargin = dp(8);
             infoPanel.addView(sub, subP9);
             infoPanel.addView(new View(this), new LinearLayout.LayoutParams(-1, 0, 1f));
-            TextView pill = text("Next \u2192", 16, dark, true);
+            TextView pill = text(isMova ? "Next" : "Next \u2192", 16, dark, true);
             pill.setGravity(Gravity.CENTER);
+            if (isMova) {
+                // MOVA's own chevron instead of a text arrow.
+                android.graphics.drawable.Drawable chevron = getDrawable(R.drawable.xoeris_arrow_right).mutate();
+                chevron.setTint(dark);
+                chevron.setBounds(0, 0, dp(22), dp(22));
+                android.text.SpannableStringBuilder label = new android.text.SpannableStringBuilder("Next  ");
+                label.setSpan(new android.text.style.ImageSpan(chevron, android.text.style.ImageSpan.ALIGN_BOTTOM),
+                        label.length() - 1, label.length(), android.text.Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
+                pill.setText(label);
+            }
             pill.setBackground(round(accent, dp(30)));
             pill.setOnClickListener(v -> next());
             infoPanel.addView(pill, new LinearLayout.LayoutParams(-1, dp(60)));
