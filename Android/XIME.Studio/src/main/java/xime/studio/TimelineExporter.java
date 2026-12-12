@@ -9,6 +9,9 @@ import android.media.MediaMetadataRetriever;
 import android.media.MediaMuxer;
 import android.net.Uri;
 import android.os.Build;
+import android.os.PerformanceHintManager;
+import android.os.Process;
+import android.util.Log;
 import android.view.Surface;
 
 import hlib.imaging.Transition;
@@ -247,6 +250,7 @@ public final class TimelineExporter {
                     + ". Choose a lower resolution.");
         }
         format.setInteger(MediaFormat.KEY_BIT_RATE, video.getBitrateRange().clamp(o.videoBitRate));
+        runFlat(format);
         MediaCodecInfo.CodecProfileLevel best = null;
         for (MediaCodecInfo.CodecProfileLevel each : can.profileLevels) {
             if (each.profile == MediaCodecInfo.CodecProfileLevel.AVCProfileHigh
@@ -275,13 +279,15 @@ public final class TimelineExporter {
         format.setInteger(MediaFormat.KEY_COLOR_TRANSFER, MediaFormat.COLOR_TRANSFER_SDR_VIDEO);
 
         Output out = new Output();
+        Boost boost = new Boost();
+        long startedNs = System.nanoTime();
         Surface input = null;
         FrameRenderer renderer = null;
         out.audioFormat = audioFormat;
         // Decoders of the video layers on screen right now.
         Map<VisualLayer, ClipFrames> overlays = new HashMap<>();
         try {
-            out.encoder = MediaCodec.createEncoderByType(MediaFormat.MIMETYPE_VIDEO_AVC);
+            out.encoder = createCodec(MediaFormat.MIMETYPE_VIDEO_AVC, true);
             preferQuality(out.encoder, format, o);
             out.encoder.configure(format, null, null, MediaCodec.CONFIGURE_FLAG_ENCODE);
             input = out.encoder.createInputSurface();
@@ -331,6 +337,7 @@ public final class TimelineExporter {
                         long sourceUs = segment.sourceInMs * 1000 + (long) (intoUs * (double) segment.speed);
                         long intervalUs = 1_000_000L / o.frameRate;
                         boolean interpolate = o.opticalFlow || (segment.smooth && segment.speed < 1f);
+                        boost.frameStarts();
                         // Decoding comes before begin(): keeping a frame for interpolation draws off screen.
                         if (interpolate) clip.bracket(sourceUs);
                         else clip.advanceTo(sourceUs, intervalUs);
@@ -418,6 +425,7 @@ public final class TimelineExporter {
                         }
                         renderer.end(timelineUs);
                         out.drain(false, cancelled);
+                        boost.frameDone();
                         progress.onProgress(AUDIO_SHARE + (1 - AUDIO_SHARE) * frame / totalFrames);
                     }
                 }
@@ -433,7 +441,11 @@ public final class TimelineExporter {
             out.audio.writeUpTo(Long.MAX_VALUE, out.muxer, out.audioTrack);
             out.muxer.stop();
             progress.onProgress(1f);
+            long ms = (System.nanoTime() - startedNs) / 1_000_000;
+            Log.i("XimeExport", totalFrames + " frames at " + o.width + "x" + o.height + " in " + ms + " ms, "
+                    + (totalFrames * 1000 / Math.max(1, ms)) + " fps, " + out.encoder.getName());
         } finally {
+            boost.close();
             for (ClipFrames overlay : overlays.values()) overlay.close();
             if (renderer != null) renderer.close();
             if (input != null) input.release();
@@ -478,7 +490,9 @@ public final class TimelineExporter {
         private final FrameRenderer renderer;
         private FrameRenderer.VideoTexture texture;
         private MediaCodec decoder;
-        private boolean inputDone;
+        private volatile boolean inputDone;
+        private volatile boolean stopped;
+        private Thread feeder;
         private boolean outputDone;
         /** A decoded frame that is not due yet, or -1. */
         private int pending = -1;
@@ -528,10 +542,17 @@ public final class TimelineExporter {
                 if (Build.VERSION.SDK_INT >= 31 && isHdr(format)) {
                     format.setInteger(MediaFormat.KEY_COLOR_TRANSFER_REQUEST, MediaFormat.COLOR_TRANSFER_SDR_VIDEO);
                 }
-                decoder = MediaCodec.createDecoderByType(format.getString(MediaFormat.KEY_MIME));
+                runFlat(format);
+                decoder = createCodec(format.getString(MediaFormat.KEY_MIME), false);
                 texture = renderer.newVideoTexture();
                 decoder.configure(format, texture.surface, null, 0);
                 decoder.start();
+                // The CPU side, reading and handing over the file's frames, runs beside the chip that decodes them and
+                // the GPU that draws them, so neither waits for the next frame to be fed.
+                feeder = new Thread(this::feed, "xime-feed");
+                feeder.setPriority(Thread.MAX_PRIORITY);
+                feeder.setDaemon(true);
+                feeder.start();
             } catch (IOException | RuntimeException e) {
                 close();
                 throw e;
@@ -559,11 +580,13 @@ public final class TimelineExporter {
             }
         }
 
-        /** Gives the decoder more input and takes its next frame, if one is ready, into {@code pending}. */
-        private int pump(int idle) throws IOException {
-            if (!inputDone) {
-                int in = decoder.dequeueInputBuffer(0);
-                if (in >= 0) {
+        /** Keeps the decoder's input full until the file ends. */
+        private void feed() {
+            try {
+                Process.setThreadPriority(Process.THREAD_PRIORITY_DISPLAY);
+                while (!stopped && !inputDone) {
+                    int in = decoder.dequeueInputBuffer(TIMEOUT_US);
+                    if (in < 0) continue;
                     int size = extractor.readSampleData(decoder.getInputBuffer(in), 0);
                     if (size < 0) {
                         decoder.queueInputBuffer(in, 0, 0, 0, MediaCodec.BUFFER_FLAG_END_OF_STREAM);
@@ -573,7 +596,14 @@ public final class TimelineExporter {
                         extractor.advance();
                     }
                 }
+            } catch (RuntimeException e) {
+                // The decoder was released or failed; the reader of its output reports a stall.
+                inputDone = true;
             }
+        }
+
+        /** Takes the decoder's next frame, if one is ready, into {@code pending}. */
+        private int pump(int idle) throws IOException {
             int index = decoder.dequeueOutputBuffer(info, TIMEOUT_US);
             if (index >= 0) {
                 if ((info.flags & MediaCodec.BUFFER_FLAG_END_OF_STREAM) != 0) outputDone = true;
@@ -649,6 +679,14 @@ public final class TimelineExporter {
             renderer.release(earlier);
             renderer.release(later);
             earlier = later = null;
+            stopped = true;
+            if (feeder != null) {
+                try {
+                    feeder.join(1000);
+                } catch (InterruptedException e) {
+                    Thread.currentThread().interrupt();
+                }
+            }
             if (decoder != null) {
                 decoder.release();
                 decoder = null;
@@ -675,6 +713,79 @@ public final class TimelineExporter {
         if (!format.containsKey(MediaFormat.KEY_COLOR_TRANSFER)) return false;
         int transfer = format.getInteger(MediaFormat.KEY_COLOR_TRANSFER);
         return transfer == MediaFormat.COLOR_TRANSFER_HLG || transfer == MediaFormat.COLOR_TRANSFER_ST2084;
+    }
+
+    /**
+     * Asks a codec to run as fast as it can instead of in real time: an export has no one waiting on each frame, so the
+     * chip may use all its clocks and queue deeply.
+     */
+    private static void runFlat(MediaFormat format) {
+        if (Build.VERSION.SDK_INT < 23) return;
+        format.setInteger(MediaFormat.KEY_PRIORITY, 0);
+        format.setInteger(MediaFormat.KEY_OPERATING_RATE, Short.MAX_VALUE);
+    }
+
+    /** A codec on the phone's hardware if it has one, so that decoding and encoding leave the CPU free. */
+    private static MediaCodec createCodec(String mime, boolean encoder) throws IOException {
+        if (Build.VERSION.SDK_INT >= 29) {
+            for (MediaCodecInfo each : new android.media.MediaCodecList(android.media.MediaCodecList.REGULAR_CODECS)
+                    .getCodecInfos()) {
+                if (each.isEncoder() != encoder || !each.isHardwareAccelerated() || each.isSoftwareOnly()) continue;
+                for (String type : each.getSupportedTypes()) {
+                    if (!type.equalsIgnoreCase(mime)) continue;
+                    try {
+                        return MediaCodec.createByCodecName(each.getName());
+                    } catch (IOException | RuntimeException ignored) {
+                        // Try the next one.
+                    }
+                }
+            }
+        }
+        return encoder ? MediaCodec.createEncoderByType(mime) : MediaCodec.createDecoderByType(mime);
+    }
+
+    /**
+     * Tells the system how fast this thread must go, so the big cores stay clocked up for the whole export. The
+     * hint is a promise of short frames; the real work time is reported after each one.
+     */
+    private final class Boost implements AutoCloseable {
+        private final int oldPriority = Process.getThreadPriority(Process.myTid());
+        private PerformanceHintManager.Session session;
+        private long frameStart;
+
+        Boost() {
+            try {
+                Process.setThreadPriority(Process.THREAD_PRIORITY_URGENT_DISPLAY);
+            } catch (RuntimeException ignored) {
+                // Keeps the normal priority.
+            }
+            if (Build.VERSION.SDK_INT >= 31) {
+                try {
+                    PerformanceHintManager manager = context.getSystemService(PerformanceHintManager.class);
+                    if (manager != null) session = manager.createHintSession(new int[]{Process.myTid()}, 6_000_000L);
+                } catch (RuntimeException ignored) {
+                    // No hint on this phone.
+                }
+            }
+        }
+
+        void frameStarts() {
+            frameStart = System.nanoTime();
+        }
+
+        void frameDone() {
+            if (session != null) session.reportActualWorkDuration(System.nanoTime() - frameStart);
+        }
+
+        @Override
+        public void close() {
+            if (session != null) session.close();
+            try {
+                Process.setThreadPriority(oldPriority);
+            } catch (RuntimeException ignored) {
+                // Nothing to restore.
+            }
+        }
     }
 
     private static void checkCancelled(AtomicBoolean cancelled) {
