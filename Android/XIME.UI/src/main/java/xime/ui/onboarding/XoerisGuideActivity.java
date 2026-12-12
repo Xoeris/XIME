@@ -41,7 +41,7 @@ public abstract class XoerisGuideActivity extends Activity {
     public static final int NONE = 0, FILES = 1, PHOTOS = 2, MUSIC = 3, NOTIFICATIONS = 4, CAMERA = 5,
             MICROPHONE = 6;
     /** The outline of the panel that holds a page's words. */
-    public enum Edge { CHAMFER, WAVE, ARCH, SWEEP, TERMINAL, FLOATING, FILM, RECEIPT }
+    public enum Edge { CHAMFER, WAVE, ARCH, FLAT, TERMINAL, FLOATING, FILM, RECEIPT }
 
     /** How progress is marked. */
     public enum Marks { DOTS, SQUARES, LINE, DIAMONDS, PROMPT, ORBIT, FRAMES, STUBS }
@@ -584,13 +584,7 @@ public abstract class XoerisGuideActivity extends Activity {
                     path.lineTo(w, h);
                     path.lineTo(0, h);
                     break;
-                case SWEEP:
-                    path.moveTo(0, 110 * u);
-                    path.quadTo(0, 0, 130 * u, 0);
-                    path.lineTo(w, 0);
-                    path.lineTo(w, h);
-                    path.lineTo(0, h);
-                    break;
+                case FLAT:
                 case TERMINAL:
                     path.addRect(0, 0, w, h, Path.Direction.CW);
                     break;
