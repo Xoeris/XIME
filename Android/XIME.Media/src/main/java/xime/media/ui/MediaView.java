@@ -617,6 +617,7 @@ public class MediaView extends BlurLayout {
         }
         setMediaType(MediaType.IMAGE);
         imageView.setImageDrawable(null);
+        imageView.setTag(xime.animation.CardMorpher.TAG_AWAIT_DRAWABLE);
         resetTransform();
         Prism.with(getContext()).load(uri).into(imageView);
     }

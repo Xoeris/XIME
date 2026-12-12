@@ -6,6 +6,9 @@ import android.animation.ValueAnimator;
 import android.app.Activity;
 import android.content.Intent;
 import android.graphics.Bitmap;
+import android.graphics.Rect;
+import android.widget.ImageView;
+import android.os.SystemClock;
 import android.graphics.BitmapShader;
 import android.graphics.Canvas;
 import android.graphics.Color;
@@ -544,13 +547,40 @@ public final class CardMorpher {
                 state.enterPending = false;
                 return;
             }
-            decor.postOnAnimation(() -> {
-                state.enterPending = false;
-                if (!isEnterStateCurrent(activity, state)) return;
-                captureDestination(activity, state);
-                animate(activity, state, false);
-            });
+            awaitContent(activity, state, decor, SystemClock.uptimeMillis() + AWAIT_CONTENT_MS);
         });
+    }
+
+    /** A view with this tag holds the morph back while it has no drawable, so the card never grows black. */
+    public static final String TAG_AWAIT_DRAWABLE = "xime.morph.await-drawable";
+    private static final long AWAIT_CONTENT_MS = 700L;
+
+    private static void awaitContent(Activity activity, State state, View decor, long deadline) {
+        decor.postOnAnimation(() -> {
+            if (isEnterStateCurrent(activity, state)
+                    && SystemClock.uptimeMillis() < deadline && isAwaitingDrawable(decor)) {
+                awaitContent(activity, state, decor, deadline);
+                return;
+            }
+            state.enterPending = false;
+            if (!isEnterStateCurrent(activity, state)) return;
+            captureDestination(activity, state);
+            animate(activity, state, false);
+        });
+    }
+
+    private static boolean isAwaitingDrawable(View view) {
+        if (view.getVisibility() != View.VISIBLE) return false;
+        if (view instanceof ImageView && TAG_AWAIT_DRAWABLE.equals(view.getTag())) {
+            return ((ImageView) view).getDrawable() == null && view.getGlobalVisibleRect(new Rect());
+        }
+        if (view instanceof ViewGroup) {
+            ViewGroup group = (ViewGroup) view;
+            for (int i = 0; i < group.getChildCount(); i++) {
+                if (isAwaitingDrawable(group.getChildAt(i))) return true;
+            }
+        }
+        return false;
     }
 
     private static boolean isEnterStateCurrent(Activity activity, State state) {
