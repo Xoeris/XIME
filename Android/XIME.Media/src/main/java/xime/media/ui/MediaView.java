@@ -170,7 +170,8 @@ public class MediaView extends BlurLayout {
         setShowHighlight(false);
         setShowBorder(false);
         setGlassTint(android.graphics.Color.TRANSPARENT);
-        setGlassAlpha(0.8f);
+        // setGlassAlpha fades the whole view, so anything below 1 darkens the picture itself.
+        setGlassAlpha(1f);
     }
 
     private void setupMediaType() {
