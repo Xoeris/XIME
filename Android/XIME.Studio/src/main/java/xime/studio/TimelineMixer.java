@@ -24,6 +24,7 @@ final class TimelineMixer implements AutoCloseable {
         int readyAt;
         boolean drained;
         boolean finished;
+        final float[] voiceState = new float[HlibAudio.VOICE_STATE];
 
         Voice(AudioSegment segment) {
             this.segment = segment;
@@ -77,6 +78,7 @@ final class TimelineMixer implements AutoCloseable {
                 }
                 int wanted = count * HlibAudio.MIX_CHANNELS;
                 int got = v.stretcher == null ? v.decoder.read(scratch, 0, wanted) : readStretched(v, wanted);
+                if (v.segment.voiceTool != 0) HlibAudio.voice(v.segment.voiceTool, v.voiceState, scratch, got);
                 HlibAudio.mixAdd(bus, offset * HlibAudio.MIX_CHANNELS, scratch, 0, got, v.segment.volume);
             } catch (Exception e) {
                 Log.w("TimelineMixer", "Skipping unreadable audio " + v.segment.uri, e);

@@ -12,6 +12,8 @@ public final class AudioSegment {
     public final float volume;
     /** How fast the source plays; the pitch stays. {@code durationMs} is the length on the timeline. */
     public final float speed;
+    /** HLIB voice tool: 0 none, 1 reduce noise, 2 enhance voice, 3 loudness, 4 isolate voice. */
+    public int voiceTool = 0;
 
     public AudioSegment(Uri uri, long startMs, long sourceInMs, long durationMs, float volume) {
         this(uri, startMs, sourceInMs, durationMs, volume, 1f);
