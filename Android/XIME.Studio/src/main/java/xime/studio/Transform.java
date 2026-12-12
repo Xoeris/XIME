@@ -13,7 +13,15 @@ public final class Transform {
     /** 0..1 */
     public final float opacity;
 
+    /** A 4x5 colour matrix from HLIB.Imaging.Editing (rows red, green, blue, alpha; offset last), or null for none. */
+    public final float[] grade;
+
     public Transform(float x, float y, float scale, float rotation, float opacity) {
+        this(x, y, scale, rotation, opacity, null);
+    }
+
+    public Transform(float x, float y, float scale, float rotation, float opacity, float[] grade) {
+        this.grade = grade;
         this.x = x;
         this.y = y;
         this.scale = scale;

@@ -49,10 +49,14 @@ final class FrameRenderer implements AutoCloseable {
                 + "uniform samplerExternalOES uFrame;\n"
                 + "uniform float uAlpha;\n"
                 + "uniform vec2 uTexel;\n"
+                + "uniform vec4 uGrade[3];\n"
+                + "uniform float uGraded;\n"
                 + "vec4 sourceAt(vec2 uv) { return texture2D(uFrame, uv); }\n"
                 + Editing.scaleGlsl()
                 + "void main() {\n"
                 + "  vec4 c = uTexel.x > 0.0 ? sharpAt(vUv, uTexel) : sourceAt(vUv);\n"
+                + "  if (uGraded > 0.5) c.rgb = clamp(vec3(dot(uGrade[0].xyz, c.rgb) + uGrade[0].w,\n"
+                + "      dot(uGrade[1].xyz, c.rgb) + uGrade[1].w, dot(uGrade[2].xyz, c.rgb) + uGrade[2].w), 0.0, 1.0);\n"
                 + "  gl_FragColor = vec4(c.rgb, 1.0) * uAlpha;\n"
                 + "}\n";
     }
@@ -256,6 +260,12 @@ final class FrameRenderer implements AutoCloseable {
         int texel = GLES20.glGetUniformLocation(videoProgram, "uTexel");
         GLES20.glUseProgram(videoProgram);
         if (enlarged) GLES20.glUniform2f(texel, 1f / videoWidth, 1f / videoHeight);
+        float[] g = transform.grade;
+        GLES20.glUniform1f(GLES20.glGetUniformLocation(videoProgram, "uGraded"), g == null ? 0f : 1f);
+        if (g != null) {
+            float[] rows = {g[0], g[1], g[2], g[4], g[5], g[6], g[7], g[9], g[10], g[11], g[12], g[14]};
+            GLES20.glUniform4fv(GLES20.glGetUniformLocation(videoProgram, "uGrade"), 3, rows, 0);
+        }
         quad(videoProgram, GLES11Ext.GL_TEXTURE_EXTERNAL_OES, video.texture, video.matrix, size, upright(rotation),
                 transform);
         GLES20.glUseProgram(videoProgram);
