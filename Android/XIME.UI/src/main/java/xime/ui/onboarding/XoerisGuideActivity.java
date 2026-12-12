@@ -2,6 +2,7 @@ package xime.ui.onboarding;
 
 import android.Manifest;
 import android.app.Activity;
+import android.animation.ValueAnimator;
 import android.content.Context;
 import android.content.Intent;
 import android.content.pm.PackageManager;
@@ -19,7 +20,6 @@ import android.provider.Settings;
 import android.view.Gravity;
 import android.view.MotionEvent;
 import android.view.View;
-import android.widget.FrameLayout;
 import android.widget.LinearLayout;
 import android.widget.TextView;
 
@@ -69,7 +69,15 @@ public abstract class XoerisGuideActivity extends Activity {
     private static final int REQUEST = 41;
 
     private final List<Page> pages = new ArrayList<>();
-    private FrameLayout stage;
+    private Art art;
+    private Indicator indicator;
+    private TextView counter, skip, quiet, main;
+    private LinearLayout panel, words;
+    private GradientDrawable panelShape, mainShape;
+    private View root;
+    private ValueAnimator morph;
+    private int panelColor, mainColor, backTint;
+    private float quietWeight;
     private int index;
     private int accent;
     private float downX;
@@ -94,11 +102,8 @@ public abstract class XoerisGuideActivity extends Activity {
         if (state != null) index = state.getInt("page");
         getWindow().setStatusBarColor(0xFF0F0F0F);
         getWindow().setNavigationBarColor(0xFF0F0F0F);
-        stage = new FrameLayout(this);
-        stage.setFitsSystemWindows(true);
-        stage.setBackgroundColor(0xFF0F0F0F);
-        setContentView(stage);
-        show(0);
+        build();
+        show(false);
     }
 
     @Override
@@ -153,7 +158,7 @@ public abstract class XoerisGuideActivity extends Activity {
             finishGuide();
         } else if (next >= 0) {
             index = next;
-            show(by);
+            show(true);
         }
     }
 
@@ -165,120 +170,143 @@ public abstract class XoerisGuideActivity extends Activity {
     }
 
     // ── Page ──────────────────────────────────────────────────────────────────
+    // One set of views stays on screen and each page morphs them into its own shape.
 
-    private void show(int direction) {
+    private void build() {
+        LinearLayout column = new LinearLayout(this);
+        column.setOrientation(LinearLayout.VERTICAL);
+        column.setFitsSystemWindows(true);
+
+        LinearLayout header = new LinearLayout(this);
+        header.setGravity(Gravity.CENTER_VERTICAL);
+        header.setPadding(dp(24), dp(16), dp(20), 0);
+        indicator = new Indicator(this);
+        header.addView(indicator, new LinearLayout.LayoutParams(0, dp(12), 1f));
+        counter = text("", 14, 0xFFB3B3B3, true);
+        counter.setPadding(dp(12), 0, dp(8), 0);
+        header.addView(counter);
+        skip = text("Skip", 14, 0xFFB3B3B3, true);
+        skip.setPadding(dp(8), dp(8), dp(4), dp(8));
+        // Skipping the tour asks for nothing.
+        skip.setOnClickListener(v -> finishGuide());
+        header.addView(skip);
+        column.addView(header, new LinearLayout.LayoutParams(-1, dp(56)));
+
+        art = new Art(this);
+        column.addView(art, new LinearLayout.LayoutParams(-1, 0, 1f));
+
+        panel = new LinearLayout(this);
+        panel.setOrientation(LinearLayout.VERTICAL);
+        panel.setPadding(dp(24), dp(22), dp(24), dp(20));
+        panelShape = round(0xFF1C1C1E, 32);
+        panel.setBackground(panelShape);
+        words = new LinearLayout(this);
+        words.setOrientation(LinearLayout.VERTICAL);
+        panel.addView(words, new LinearLayout.LayoutParams(-1, -2));
+
+        LinearLayout buttons = new LinearLayout(this);
+        quiet = text("", 15, Color.WHITE, true);
+        quiet.setGravity(Gravity.CENTER);
+        quiet.setSingleLine();
+        quiet.setBackground(round(0x22FFFFFF, 28));
+        buttons.addView(quiet, new LinearLayout.LayoutParams(0, dp(56), 0f));
+        main = text("", 16, Color.BLACK, true);
+        main.setGravity(Gravity.CENTER);
+        mainShape = round(Color.WHITE, 28);
+        main.setBackground(mainShape);
+        buttons.addView(main, new LinearLayout.LayoutParams(0, dp(56), 2f));
+        panel.addView(buttons, below(18));
+        column.addView(panel, new LinearLayout.LayoutParams(-1, -2));
+
+        root = column;
+        root.setBackgroundColor(0xFF0F0F0F);
+        setContentView(column);
+    }
+
+    private void show(boolean animate) {
         Page page = pages.get(index);
-        LinearLayout root = new LinearLayout(this);
-        root.setOrientation(LinearLayout.VERTICAL);
-        root.setPadding(dp(24), dp(16), dp(24), dp(20));
-        root.setBackground(backdrop(index));
+        boolean asking = page.permission != NONE && !granted(page.permission);
+        boolean last = index == pages.size() - 1;
+        final int oldHeight = panel.getHeight();
+        if (morph != null) morph.cancel();
 
-        root.addView(header(index % 5), new LinearLayout.LayoutParams(-1, dp(44)));
-        root.addView(new Art(this, page, index), new LinearLayout.LayoutParams(-1, 0, 1f));
+        indicator.target(index, index % 3 == 1, animate);
+        counter.setText((index + 1) + " / " + pages.size());
+        skip.setVisibility(last ? View.INVISIBLE : View.VISIBLE);
+        art.target(page, index, animate);
 
+        words.removeAllViews();
         boolean centred = index % 3 == 0;
-        TextView title = text(page.title, 30, Color.WHITE, true);
+        TextView title = text(page.title, 28, Color.WHITE, true);
         TextView message = text(page.message, 15, 0xFFB3B3B3, false);
         title.setGravity(centred ? Gravity.CENTER : Gravity.START);
         message.setGravity(centred ? Gravity.CENTER : Gravity.START);
-        root.addView(title, below(8));
-        root.addView(message, below(8));
-        if (page.points.length > 0) {
-            LinearLayout chips = new LinearLayout(this);
-            chips.setOrientation(LinearLayout.VERTICAL);
-            for (String point : page.points) {
-                TextView row = text(point, 14, Color.WHITE, false);
-                row.setPadding(dp(16), dp(10), dp(16), dp(10));
-                row.setBackground(round(0xFF1C1C1E, 16));
-                chips.addView(row, below(6));
-            }
-            root.addView(chips, below(8));
+        words.addView(title, below(0));
+        words.addView(message, below(8));
+        for (String point : page.points) {
+            TextView row = text(point, 14, Color.WHITE, false);
+            row.setPadding(dp(16), dp(10), dp(16), dp(10));
+            row.setBackground(round(0x18FFFFFF, 16));
+            words.addView(row, below(10));
         }
-        root.addView(footer(page), below(18));
 
-        stage.removeAllViews();
-        stage.addView(root, new FrameLayout.LayoutParams(-1, -1));
-        root.setAlpha(0f);
-        root.setTranslationX(dp(48) * direction);
-        root.animate().alpha(1f).translationX(0).setDuration(260).start();
-    }
-
-    private View header(int style) {
-        LinearLayout bar = new LinearLayout(this);
-        bar.setGravity(Gravity.CENTER_VERTICAL);
-        int total = pages.size();
-        View indicator;
-        if (style == 1 || style == 4) {
-            // One segment per page.
-            LinearLayout segments = new LinearLayout(this);
-            for (int i = 0; i < total; i++) {
-                View segment = new View(this);
-                segment.setBackground(round(i <= index ? accent : 0xFF2C2C2E, 3));
-                LinearLayout.LayoutParams params = new LinearLayout.LayoutParams(0, dp(5), 1f);
-                params.setMarginEnd(dp(4));
-                segments.addView(segment, params);
-            }
-            indicator = segments;
-        } else if (style == 2) {
-            LinearLayout dots = new LinearLayout(this);
-            for (int i = 0; i < total; i++) {
-                View dot = new View(this);
-                dot.setBackground(round(i == index ? accent : 0xFF3A3A3C, 4));
-                LinearLayout.LayoutParams params = new LinearLayout.LayoutParams(dp(i == index ? 22 : 8), dp(8));
-                params.setMarginEnd(dp(6));
-                dots.addView(dot, params);
-            }
-            indicator = dots;
-        } else {
-            TextView count = text(style == 3 ? String.valueOf(index + 1) : (index + 1) + " / " + total,
-                    style == 3 ? 30 : 15, style == 3 ? accent : 0xFFB3B3B3, true);
-            indicator = count;
-        }
-        bar.addView(indicator, new LinearLayout.LayoutParams(0, -2, 1f));
-        if (index < total - 1) {
-            TextView skip = text("Skip", 14, 0xFFB3B3B3, true);
-            skip.setPadding(dp(16), dp(8), dp(4), dp(8));
-            // Skipping the tour asks for nothing.
-            skip.setOnClickListener(v -> finishGuide());
-            bar.addView(skip);
-        }
-        return bar;
-    }
-
-    private View footer(Page page) {
-        boolean asking = page.permission != NONE && !granted(page.permission);
-        boolean last = index == pages.size() - 1;
-        String primary = asking ? "Allow access" : last ? "Get started" : "Continue";
-        View.OnClickListener forward = v -> {
+        main.setText(asking ? "Allow access" : last ? "Get started" : "Continue");
+        main.setOnClickListener(v -> {
             if (asking) request(page.permission);
             else go(1);
-        };
-        int style = index % 4;
-        LinearLayout footer = new LinearLayout(this);
-        footer.setOrientation(style == 1 ? LinearLayout.HORIZONTAL : LinearLayout.VERTICAL);
-        footer.setGravity(Gravity.CENTER);
-
-        TextView main = pill(primary, style == 0 ? Color.WHITE : accent, Color.BLACK, forward);
+        });
         String secondary = asking ? "Not now" : index > 0 ? "Back" : null;
-        View.OnClickListener other = v -> go(asking ? 1 : -1);
-        TextView quiet = secondary == null ? null
-                : style == 1 || style == 3 ? pill(secondary, 0xFF1C1C1E, Color.WHITE, other)
-                : pill(secondary, Color.TRANSPARENT, 0xFFB3B3B3, other);
+        if (secondary != null) quiet.setText(secondary);
+        quiet.setOnClickListener(v -> go(asking ? 1 : -1));
 
-        if (style == 1) {
-            if (quiet != null) footer.addView(quiet, new LinearLayout.LayoutParams(0, dp(56), 1f));
-            LinearLayout.LayoutParams params = new LinearLayout.LayoutParams(0, dp(56), 2f);
-            if (quiet != null) params.setMarginStart(dp(10));
-            footer.addView(main, params);
-        } else {
-            footer.addView(main, new LinearLayout.LayoutParams(-1, dp(56)));
-            if (quiet != null) {
-                LinearLayout.LayoutParams params = new LinearLayout.LayoutParams(style == 3 ? -1 : -2, dp(48));
-                params.topMargin = dp(8);
-                footer.addView(quiet, params);
+        // Where the shapes are heading.
+        final int[] panelTo = {mix(0xFF1C1C1E, accent, index % 4 == 2 ? 0.16f : index % 4 == 0 ? 0f : 0.07f)};
+        final int mainTo = index % 4 == 0 ? Color.WHITE : accent;
+        final float quietTo = secondary == null ? 0f : 1f;
+        final int tintTo = tint(accent, 30 + (index % 4) * 10);
+        final int panelFrom = panelColor == 0 ? panelTo[0] : panelColor;
+        final int mainFrom = mainColor == 0 ? mainTo : mainColor;
+        final float quietFrom = quietWeight;
+        final int tintFrom = backTint;
+
+        LinearLayout.LayoutParams size = (LinearLayout.LayoutParams) panel.getLayoutParams();
+        size.height = LinearLayout.LayoutParams.WRAP_CONTENT;
+        panel.measure(View.MeasureSpec.makeMeasureSpec(getResources().getDisplayMetrics().widthPixels,
+                View.MeasureSpec.EXACTLY), View.MeasureSpec.UNSPECIFIED);
+        final int newHeight = panel.getMeasuredHeight();
+
+        morph = ValueAnimator.ofFloat(animate ? 0f : 1f, 1f);
+        morph.setDuration(animate ? 560 : 0);
+        morph.setInterpolator(new android.view.animation.DecelerateInterpolator(1.6f));
+        morph.addUpdateListener(animation -> {
+            float f = (float) animation.getAnimatedValue();
+            if (animate && oldHeight > 0) {
+                size.height = f < 1f ? Math.round(oldHeight + (newHeight - oldHeight) * f)
+                        : LinearLayout.LayoutParams.WRAP_CONTENT;
+                panel.setLayoutParams(size);
             }
-        }
-        return footer;
+            panelColor = mix(panelFrom, panelTo[0], f);
+            panelShape.setColor(panelColor);
+            mainColor = mix(mainFrom, mainTo, f);
+            mainShape.setColor(mainColor);
+            backTint = f >= 1f ? tintTo : mix(tintFrom, tintTo, f);
+            root.setBackground(new GradientDrawable(GradientDrawable.Orientation.TOP_BOTTOM,
+                    new int[]{mix(0xFF0F0F0F, backTint | 0xFF000000, Color.alpha(backTint) / 255f), 0xFF0F0F0F}));
+            quietWeight = quietFrom + (quietTo - quietFrom) * f;
+            LinearLayout.LayoutParams side = (LinearLayout.LayoutParams) quiet.getLayoutParams();
+            side.weight = quietWeight;
+            side.setMarginEnd(Math.round(dp(10) * quietWeight));
+            quiet.setLayoutParams(side);
+            quiet.setAlpha(quietWeight);
+            quiet.setVisibility(quietWeight > 0.01f ? View.VISIBLE : View.GONE);
+            // Lines of text arrive one after another inside the reshaping panel.
+            for (int i = 0; i < words.getChildCount(); i++) {
+                float own = !animate ? 1f : Math.max(0f, Math.min(1f, (f - 0.15f - 0.12f * i) / 0.45f));
+                words.getChildAt(i).setAlpha(own);
+                words.getChildAt(i).setTranslationY((1f - own) * dp(26));
+            }
+        });
+        morph.start();
     }
 
     // ── Permissions ───────────────────────────────────────────────────────────
@@ -330,21 +358,12 @@ public abstract class XoerisGuideActivity extends Activity {
 
     // ── Looks ─────────────────────────────────────────────────────────────────
 
-    private GradientDrawable backdrop(int page) {
-        GradientDrawable.Orientation[] from = {GradientDrawable.Orientation.TOP_BOTTOM,
-                GradientDrawable.Orientation.BL_TR, GradientDrawable.Orientation.BOTTOM_TOP,
-                GradientDrawable.Orientation.TL_BR};
-        return new GradientDrawable(from[page % 4],
-                new int[]{tint(accent, 46), 0xFF0F0F0F, 0xFF0F0F0F});
-    }
-
-    private TextView pill(String label, int background, int foreground, View.OnClickListener click) {
-        TextView view = text(label, 16, foreground, true);
-        view.setGravity(Gravity.CENTER);
-        view.setPadding(dp(20), 0, dp(20), 0);
-        view.setBackground(round(background, 28));
-        view.setOnClickListener(click);
-        return view;
+    private static int mix(int from, int to, float f) {
+        return Color.argb(
+                Math.round(Color.alpha(from) + (Color.alpha(to) - Color.alpha(from)) * f),
+                Math.round(Color.red(from) + (Color.red(to) - Color.red(from)) * f),
+                Math.round(Color.green(from) + (Color.green(to) - Color.green(from)) * f),
+                Math.round(Color.blue(from) + (Color.blue(to) - Color.blue(from)) * f));
     }
 
     private TextView text(String value, int size, int color, boolean bold) {
@@ -377,57 +396,103 @@ public abstract class XoerisGuideActivity extends Activity {
         return Math.round(value * getResources().getDisplayMetrics().density);
     }
 
-    /** A drawn preview of the screen the page talks about, on a 320 x 300 sheet. */
-    private final class Art extends View {
-        private final Page page;
-        private final int seed;
-        private final Paint paint = new Paint(Paint.ANTI_ALIAS_FLAG);
-        private Canvas canvas;
+    /** A rounded, possibly turned piece of a preview. Every drawing is a list of these, so one can become another. */
+    private static final class Piece {
+        float x, y, w, h, r, turn, point;
+        int color;
 
-        Art(Context context, Page page, int seed) {
+        Piece(float x, float y, float w, float h, float r, float turn, float point, int color) {
+            this.x = x;
+            this.y = y;
+            this.w = w;
+            this.h = h;
+            this.r = r;
+            this.turn = turn;
+            this.point = point;
+            this.color = color;
+        }
+
+        static Piece between(Piece a, Piece b, float f) {
+            return new Piece(a.x + (b.x - a.x) * f, a.y + (b.y - a.y) * f, a.w + (b.w - a.w) * f,
+                    a.h + (b.h - a.h) * f, a.r + (b.r - a.r) * f, a.turn + (b.turn - a.turn) * f,
+                    a.point + (b.point - a.point) * f, mix(a.color, b.color, f));
+        }
+
+        /** Where a piece comes from or goes to when the other drawing has none for it. */
+        static Piece gone() {
+            return new Piece(160, 150, 0, 0, 0, 0, 0, 0x001C1C1E);
+        }
+    }
+
+    /** A drawn preview of the screen the page talks about, on a 320 x 300 sheet, morphing between pages. */
+    private final class Art extends View {
+        private final Paint paint = new Paint(Paint.ANTI_ALIAS_FLAG);
+        private final Path path = new Path();
+        private List<Piece> from = new ArrayList<>(), to = new ArrayList<>(), building;
+        private float progress = 1f;
+        private ValueAnimator animator;
+
+        Art(Context context) {
             super(context);
-            this.page = page;
-            this.seed = seed;
+        }
+
+        void target(Page page, int seed, boolean animate) {
+            if (animator != null) animator.cancel();
+            from = current();
+            to = pieces(page, seed);
             setContentDescription(page.title);
+            if (!animate) {
+                progress = 1f;
+                invalidate();
+                return;
+            }
+            progress = 0f;
+            animator = ValueAnimator.ofFloat(0f, 1f);
+            animator.setDuration(640);
+            animator.setInterpolator(new android.view.animation.OvershootInterpolator(0.9f));
+            animator.addUpdateListener(a -> {
+                progress = (float) a.getAnimatedValue();
+                invalidate();
+            });
+            animator.start();
+        }
+
+        private List<Piece> current() {
+            List<Piece> now = new ArrayList<>();
+            int count = Math.max(from.size(), to.size());
+            float colorSafe = progress;
+            for (int i = 0; i < count; i++) {
+                Piece a = i < from.size() ? from.get(i) : Piece.gone();
+                Piece b = i < to.size() ? to.get(i) : Piece.gone();
+                Piece piece = Piece.between(a, b, colorSafe);
+                // The shape may overshoot; its colour must not.
+                piece.color = mix(a.color, b.color, Math.max(0f, Math.min(1f, colorSafe)));
+                now.add(piece);
+            }
+            return now;
         }
 
         private void box(float x, float y, float w, float h, float r, int color) {
-            paint.setStyle(Paint.Style.FILL);
-            paint.setColor(color);
-            canvas.drawRoundRect(x, y, x + w, y + h, r, r, paint);
+            building.add(new Piece(x, y, w, h, r, 0, 0, color));
         }
 
         private void dot(float x, float y, float r, int color) {
-            paint.setStyle(Paint.Style.FILL);
-            paint.setColor(color);
-            canvas.drawCircle(x, y, r, paint);
+            building.add(new Piece(x - r, y - r, r * 2, r * 2, r, 0, 0, color));
         }
 
         private void line(float x1, float y1, float x2, float y2, float width, int color) {
-            paint.setStyle(Paint.Style.STROKE);
-            paint.setStrokeCap(Paint.Cap.ROUND);
-            paint.setStrokeWidth(width);
-            paint.setColor(color);
-            canvas.drawLine(x1, y1, x2, y2, paint);
+            float length = (float) Math.hypot(x2 - x1, y2 - y1) + width;
+            float turn = (float) Math.toDegrees(Math.atan2(y2 - y1, x2 - x1));
+            building.add(new Piece((x1 + x2 - length) / 2, (y1 + y2 - width) / 2, length, width, width / 2,
+                    turn, 0, color));
         }
 
         private void triangle(float x, float y, float size, int color) {
-            Path path = new Path();
-            path.moveTo(x - size * 0.4f, y - size * 0.6f);
-            path.lineTo(x + size * 0.6f, y);
-            path.lineTo(x - size * 0.4f, y + size * 0.6f);
-            path.close();
-            paint.setStyle(Paint.Style.FILL);
-            paint.setColor(color);
-            canvas.drawPath(path, paint);
+            building.add(new Piece(x - size * 0.4f, y - size * 0.6f, size, size * 1.2f, 0, 0, 1, color));
         }
 
-        @Override
-        protected void onDraw(Canvas c) {
-            canvas = c;
-            float scale = Math.min(getWidth() / 320f, getHeight() / 300f);
-            c.translate((getWidth() - 320 * scale) / 2f, (getHeight() - 300 * scale) / 2f);
-            c.scale(scale, scale);
+        private List<Piece> pieces(Page page, int seed) {
+            building = new ArrayList<>();
             final int card = 0xFF1C1C1E, high = 0xFF2C2C2E, ink = 0xFF6E6E73;
             final int soft = tint(accent, 110);
             box(36, 8, 248, 284, 30, card);
@@ -504,12 +569,8 @@ public abstract class XoerisGuideActivity extends Activity {
                     line(224, 168, 224, 250, 4, accent);
                     break;
                 case LOCK:
-                    paint.setStyle(Paint.Style.STROKE);
-                    paint.setStrokeWidth(16);
-                    paint.setColor(accent);
-                    canvas.drawArc(122, 44, 198, 130, 180, 180, false, paint);
-                    line(122, 87, 122, 112, 16, accent);
-                    line(198, 87, 198, 112, 16, accent);
+                    box(114, 40, 92, 90, 44, accent);
+                    box(132, 58, 56, 70, 28, card);
                     box(100, 104, 120, 92, 20, accent);
                     dot(160, 148, 13, card);
                     for (int i = 0; i < 4; i++) dot(112 + i * 32, 240, 9, i < 2 + seed % 3 ? Color.WHITE : high);
@@ -543,6 +604,80 @@ public abstract class XoerisGuideActivity extends Activity {
                     line(132, 140, 152, 160, 13, Color.BLACK);
                     line(152, 160, 192, 118, 13, Color.BLACK);
                     box(90, 250, 140, 10, 5, high);
+            }
+            return building;
+        }
+
+        @Override
+        protected void onDraw(Canvas canvas) {
+            float scale = Math.min(getWidth() / 320f, getHeight() / 300f);
+            canvas.translate((getWidth() - 320 * scale) / 2f, (getHeight() - 300 * scale) / 2f);
+            canvas.scale(scale, scale);
+            for (Piece piece : current()) {
+                if (piece.w <= 0 || piece.h <= 0) continue;
+                paint.setColor(piece.color);
+                canvas.save();
+                canvas.rotate(piece.turn, piece.x + piece.w / 2, piece.y + piece.h / 2);
+                if (piece.point > 0.5f) {
+                    path.reset();
+                    path.moveTo(piece.x, piece.y);
+                    path.lineTo(piece.x + piece.w, piece.y + piece.h / 2);
+                    path.lineTo(piece.x, piece.y + piece.h);
+                    path.close();
+                    canvas.drawPath(path, paint);
+                } else {
+                    float r = Math.max(0, Math.min(piece.r, Math.min(piece.w, piece.h) / 2));
+                    canvas.drawRoundRect(piece.x, piece.y, piece.x + piece.w, piece.y + piece.h, r, r, paint);
+                }
+                canvas.restore();
+            }
+        }
+    }
+
+    /** Page dots that stretch into segments and back. */
+    private final class Indicator extends View {
+        private final Paint paint = new Paint(Paint.ANTI_ALIAS_FLAG);
+        private float page, segments;
+        private ValueAnimator animator;
+
+        Indicator(Context context) {
+            super(context);
+        }
+
+        void target(int to, boolean asSegments, boolean animate) {
+            if (animator != null) animator.cancel();
+            float fromPage = page, fromShape = segments, toShape = asSegments ? 1f : 0f;
+            if (!animate) {
+                page = to;
+                segments = toShape;
+                invalidate();
+                return;
+            }
+            animator = ValueAnimator.ofFloat(0f, 1f);
+            animator.setDuration(480);
+            animator.addUpdateListener(a -> {
+                float f = (float) a.getAnimatedValue();
+                page = fromPage + (to - fromPage) * f;
+                segments = fromShape + (toShape - fromShape) * f;
+                invalidate();
+            });
+            animator.start();
+        }
+
+        @Override
+        protected void onDraw(Canvas canvas) {
+            int total = pages.size();
+            float gap = dp(5), dot = dp(8), wide = dp(22), height = dot - segments * dp(3);
+            float segment = (getWidth() - gap * (total - 1)) / total;
+            float x = 0, y = (getHeight() - height) / 2f;
+            for (int i = 0; i < total; i++) {
+                float near = Math.max(0f, 1f - Math.abs(i - page));
+                float asDot = dot + (wide - dot) * near;
+                float width = asDot + (segment - asDot) * segments;
+                float lit = near + (Math.max(near, i < page ? 1f : 0f) - near) * segments;
+                paint.setColor(mix(0xFF3A3A3C, accent, lit));
+                canvas.drawRoundRect(x, y, x + width, y + height, height / 2, height / 2, paint);
+                x += width + gap;
             }
         }
     }
