@@ -58,7 +58,6 @@ public final class TimelineExporter {
     }
 
     private static final long TIMEOUT_US = 10_000;
-    private static final float AUDIO_SHARE = 0.1f;
 
     private final Context context;
 
@@ -80,16 +79,49 @@ public final class TimelineExporter {
             totalMs += v.durationMs;
         }
 
+        final long lengthMs = totalMs;
         File audioFile = File.createTempFile("xime-audio", ".bin", output.getParentFile());
+        File videoFile = File.createTempFile("xime-video", ".bin", output.getParentFile());
+        // The sound is mixed and encoded on a CPU thread while the chip and the GPU make the picture; each is set
+        // aside as packets and the two are woven into the file at the end, which only copies bytes.
+        AtomicBoolean stopAudio = new AtomicBoolean();
+        java.util.concurrent.ExecutorService pool = java.util.concurrent.Executors.newSingleThreadExecutor(r -> {
+            Thread t = new Thread(r, "xime-audio");
+            t.setDaemon(true);
+            return t;
+        });
+        java.util.concurrent.Future<MediaFormat> sound2 = pool.submit(
+                () -> encodeAudio(sound, lengthMs, audioFile, options, cancelled, stopAudio));
         boolean ok = false;
         try {
-            // MediaMuxer needs every track's format before it starts, so the sound is encoded first and set aside.
-            MediaFormat audioFormat = encodeAudio(sound, totalMs, audioFile, options, progress, cancelled);
-            encodeVideo(video, layers, totalMs, audioFile, audioFormat, output, options, progress, cancelled);
+            MediaFormat videoFormat;
+            try {
+                videoFormat = encodeVideo(video, layers, totalMs, videoFile, options, progress, cancelled);
+            } finally {
+                if (Thread.currentThread().isInterrupted()) stopAudio.set(true);
+            }
+            MediaFormat audioFormat;
+            try {
+                audioFormat = sound2.get();
+            } catch (InterruptedException e) {
+                Thread.currentThread().interrupt();
+                throw new CancellationException("Export cancelled");
+            } catch (java.util.concurrent.ExecutionException e) {
+                Throwable cause = e.getCause();
+                if (cause instanceof IOException) throw (IOException) cause;
+                if (cause instanceof RuntimeException) throw (RuntimeException) cause;
+                throw new IOException(cause);
+            }
+            weave(videoFile, audioFile, videoFormat, audioFormat, output);
+            progress.onProgress(1f);
             ok = true;
         } finally {
+            stopAudio.set(true);
+            pool.shutdownNow();
             //noinspection ResultOfMethodCallIgnored
             audioFile.delete();
+            //noinspection ResultOfMethodCallIgnored
+            videoFile.delete();
             if (!ok) {
                 //noinspection ResultOfMethodCallIgnored
                 output.delete();
@@ -100,7 +132,7 @@ public final class TimelineExporter {
     // ---- audio -----------------------------------------------------------------------------------------------------
 
     private MediaFormat encodeAudio(List<AudioSegment> segments, long totalMs, File into, Options options,
-                                    Progress progress, AtomicBoolean cancelled) throws IOException {
+                                    AtomicBoolean cancelled, AtomicBoolean stop) throws IOException {
         MediaFormat format = MediaFormat.createAudioFormat(MediaFormat.MIMETYPE_AUDIO_AAC, HlibAudio.MIX_RATE,
                 HlibAudio.MIX_CHANNELS);
         format.setInteger(MediaFormat.KEY_AAC_PROFILE, MediaCodecInfo.CodecProfileLevel.AACObjectLC);
@@ -118,6 +150,7 @@ public final class TimelineExporter {
             boolean inputDone = false;
             while (true) {
                 checkCancelled(cancelled);
+                checkCancelled(stop);
                 if (!inputDone) {
                     int in = encoder.dequeueInputBuffer(TIMEOUT_US);
                     if (in >= 0) {
@@ -132,7 +165,6 @@ public final class TimelineExporter {
                             buffer.clear();
                             buffer.order(ByteOrder.nativeOrder()).asShortBuffer().put(block);
                             encoder.queueInputBuffer(in, 0, block.length * 2, pts, 0);
-                            progress.onProgress(AUDIO_SHARE * Math.min(1f, (float) at / Math.max(1, totalFrames)));
                         }
                     }
                 }
@@ -161,6 +193,27 @@ public final class TimelineExporter {
         return result;
     }
 
+    /** Writes the two tracks of packets into the file, whichever is earlier first. */
+    private static void weave(File videoFile, File audioFile, MediaFormat videoFormat, MediaFormat audioFormat,
+                              File output) throws IOException {
+        MediaMuxer muxer = new MediaMuxer(output.getAbsolutePath(), MediaMuxer.OutputFormat.MUXER_OUTPUT_MPEG_4);
+        try (AudioPackets video = new AudioPackets(videoFile); AudioPackets audio = new AudioPackets(audioFile)) {
+            int videoTrack = muxer.addTrack(videoFormat);
+            int audioTrack = muxer.addTrack(audioFormat);
+            muxer.start();
+            while (video.next != null || audio.next != null) {
+                if (audio.next == null || (video.next != null && video.info.presentationTimeUs <= audio.info.presentationTimeUs)) {
+                    video.writeUpTo(Long.MAX_VALUE, muxer, videoTrack, 1);
+                } else {
+                    audio.writeUpTo(Long.MAX_VALUE, muxer, audioTrack, 1);
+                }
+            }
+            muxer.stop();
+        } finally {
+            muxer.release();
+        }
+    }
+
     /** Feeds the set-aside AAC packets to the muxer in step with the video. */
     private static final class AudioPackets implements AutoCloseable {
         private final DataInputStream in;
@@ -185,8 +238,8 @@ public final class TimelineExporter {
             next = data;
         }
 
-        void writeUpTo(long timeUs, MediaMuxer muxer, int track) throws IOException {
-            while (next != null && info.presentationTimeUs <= timeUs) {
+        void writeUpTo(long timeUs, MediaMuxer muxer, int track, int most) throws IOException {
+            for (int i = 0; i < most && next != null && info.presentationTimeUs <= timeUs; i++) {
                 muxer.writeSampleData(track, ByteBuffer.wrap(next), info);
                 advance();
             }
@@ -202,11 +255,8 @@ public final class TimelineExporter {
 
     private static final class Output {
         MediaCodec encoder;
-        MediaMuxer muxer;
-        AudioPackets audio;
-        MediaFormat audioFormat;
-        int videoTrack = -1;
-        int audioTrack = -1;
+        DataOutputStream packets;
+        MediaFormat format;
         final MediaCodec.BufferInfo info = new MediaCodec.BufferInfo();
 
         /** Moves whatever the encoder has finished into the file; with {@code toEnd}, waits for its last frame. */
@@ -222,13 +272,17 @@ public final class TimelineExporter {
                 }
                 idle = 0;
                 if (index == MediaCodec.INFO_OUTPUT_FORMAT_CHANGED) {
-                    videoTrack = muxer.addTrack(encoder.getOutputFormat());
-                    audioTrack = muxer.addTrack(audioFormat);
-                    muxer.start();
+                    format = encoder.getOutputFormat();
                 } else if (index >= 0) {
                     if ((info.flags & MediaCodec.BUFFER_FLAG_CODEC_CONFIG) == 0 && info.size > 0) {
-                        muxer.writeSampleData(videoTrack, encoder.getOutputBuffer(index), info);
-                        audio.writeUpTo(info.presentationTimeUs, muxer, audioTrack);
+                        ByteBuffer buffer = encoder.getOutputBuffer(index);
+                        byte[] data = new byte[info.size];
+                        buffer.position(info.offset);
+                        buffer.get(data);
+                        packets.writeLong(info.presentationTimeUs);
+                        packets.writeInt(info.flags & ~MediaCodec.BUFFER_FLAG_END_OF_STREAM);
+                        packets.writeInt(data.length);
+                        packets.write(data);
                     }
                     encoder.releaseOutputBuffer(index, false);
                     if ((info.flags & MediaCodec.BUFFER_FLAG_END_OF_STREAM) != 0) return;
@@ -266,9 +320,9 @@ public final class TimelineExporter {
         }
     }
 
-    private void encodeVideo(List<VideoSegment> segments, List<VisualLayer> layers, long totalMs, File audioFile,
-                             MediaFormat audioFormat, File output, Options o, Progress progress,
-                             AtomicBoolean cancelled) throws IOException {
+    /** Encodes the picture into {@code packets} and returns the format its file needs. */
+    private MediaFormat encodeVideo(List<VideoSegment> segments, List<VisualLayer> layers, long totalMs, File packets,
+                                    Options o, Progress progress, AtomicBoolean cancelled) throws IOException {
         MediaFormat format = MediaFormat.createVideoFormat(MediaFormat.MIMETYPE_VIDEO_AVC, o.width, o.height);
         format.setInteger(MediaFormat.KEY_COLOR_FORMAT, MediaCodecInfo.CodecCapabilities.COLOR_FormatSurface);
         format.setInteger(MediaFormat.KEY_BIT_RATE, o.videoBitRate);
@@ -283,7 +337,6 @@ public final class TimelineExporter {
         long startedNs = System.nanoTime();
         Surface input = null;
         FrameRenderer renderer = null;
-        out.audioFormat = audioFormat;
         // Decoders of the video layers on screen right now.
         Map<VisualLayer, ClipFrames> overlays = new HashMap<>();
         try {
@@ -292,8 +345,7 @@ public final class TimelineExporter {
             out.encoder.configure(format, null, null, MediaCodec.CONFIGURE_FLAG_ENCODE);
             input = out.encoder.createInputSurface();
             out.encoder.start();
-            out.muxer = new MediaMuxer(output.getAbsolutePath(), MediaMuxer.OutputFormat.MUXER_OUTPUT_MPEG_4);
-            out.audio = new AudioPackets(audioFile);
+            out.packets = new DataOutputStream(new BufferedOutputStream(new FileOutputStream(packets), 1 << 20));
             renderer = new FrameRenderer(input, o.width, o.height);
 
             long totalFrames = Math.max(1, totalMs * o.frameRate / 1000);
@@ -426,7 +478,7 @@ public final class TimelineExporter {
                         renderer.end(timelineUs);
                         out.drain(false, cancelled);
                         boost.frameDone();
-                        progress.onProgress(AUDIO_SHARE + (1 - AUDIO_SHARE) * frame / totalFrames);
+                        progress.onProgress(0.98f * frame / totalFrames);
                     }
                 }
                 if (keepTail) {
@@ -438,20 +490,20 @@ public final class TimelineExporter {
             }
             out.encoder.signalEndOfInputStream();
             out.drain(true, cancelled);
-            out.audio.writeUpTo(Long.MAX_VALUE, out.muxer, out.audioTrack);
-            out.muxer.stop();
-            progress.onProgress(1f);
+            out.packets.flush();
+            progress.onProgress(0.98f);
             long ms = (System.nanoTime() - startedNs) / 1_000_000;
             Log.i("XimeExport", totalFrames + " frames at " + o.width + "x" + o.height + " in " + ms + " ms, "
                     + (totalFrames * 1000 / Math.max(1, ms)) + " fps, " + out.encoder.getName());
+            if (out.format == null) throw new IOException("The video encoder produced no output");
+            return out.format;
         } finally {
             boost.close();
             for (ClipFrames overlay : overlays.values()) overlay.close();
             if (renderer != null) renderer.close();
             if (input != null) input.release();
             if (out.encoder != null) out.encoder.release();
-            if (out.muxer != null) out.muxer.release();
-            if (out.audio != null) out.audio.close();
+            if (out.packets != null) out.packets.close();
         }
     }
 
