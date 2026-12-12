@@ -1,6 +1,5 @@
 package xime.ui.onboarding;
 
-import android.app.Activity;
 import android.content.Context;
 import android.graphics.Bitmap;
 import android.graphics.BitmapShader;
@@ -12,69 +11,54 @@ import android.graphics.Shader;
 import android.os.Build;
 import android.os.SystemClock;
 import android.view.View;
-import android.view.ViewGroup;
 
 import androidx.annotation.RequiresApi;
 
 /**
- * The Voltrix "Pixel Scan" transition: a glowing front crosses the screen left to right and turns a frozen
- * picture of the outgoing screen into the live one underneath, block by block. The shader is a port of
- * Voltrix's Compositor/src/pixel_scan.frag.
+ * The Voltrix "Pixel Scan" drawn over the app icon: a glowing front crosses it left to right and uncovers
+ * it block by block. The shader is a port of Voltrix's Compositor/src/pixel_scan.frag.
  */
-final class PixelScan {
-    private static final float SECONDS = 1.15f;
-    private static Bitmap outgoing;
+final class PixelScan extends View {
+    static final long DURATION_MS = 1150L;
+    private RuntimeShader shader;
+    private final Paint paint = new Paint();
+    private long start;
 
-    private PixelScan() {}
+    /** {@code cover} is the colour behind the icon, which hides it until the front passes. */
+    PixelScan(Context context, int cover, int tint) {
+        super(context);
+        if (Build.VERSION.SDK_INT >= 33) prepare(cover, tint);
+    }
 
     static boolean supported() {
         return Build.VERSION.SDK_INT >= 33;
     }
 
-    /** Freezes the screen that the next activity scans away. */
-    static void capture(View screen) {
-        if (!supported() || screen.getWidth() <= 0 || screen.getHeight() <= 0) return;
-        outgoing = Bitmap.createBitmap(screen.getWidth(), screen.getHeight(), Bitmap.Config.ARGB_8888);
-        screen.draw(new Canvas(outgoing));
+    @RequiresApi(33)
+    private void prepare(int cover, int tint) {
+        Bitmap pixel = Bitmap.createBitmap(1, 1, Bitmap.Config.ARGB_8888);
+        pixel.eraseColor(cover);
+        shader = new RuntimeShader(SOURCE);
+        shader.setInputShader("tex", new BitmapShader(pixel, Shader.TileMode.CLAMP, Shader.TileMode.CLAMP));
+        shader.setFloatUniform("tint", Color.red(tint) / 255f, Color.green(tint) / 255f, Color.blue(tint) / 255f);
+        paint.setShader(shader);
     }
 
-    /** Lays the frozen screen over this activity and scans it away. */
-    static void reveal(Activity activity, int tint) {
-        Bitmap bitmap = outgoing;
-        outgoing = null;
-        if (bitmap == null || !supported()) return;
-        ((ViewGroup) activity.getWindow().getDecorView())
-                .addView(new Scan(activity, bitmap, tint), new ViewGroup.LayoutParams(-1, -1));
+    @Override
+    protected void onDraw(Canvas canvas) {
+        if (shader == null || Build.VERSION.SDK_INT < 33) return;
+        if (start == 0L) start = SystemClock.uptimeMillis();
+        long passed = SystemClock.uptimeMillis() - start;
+        if (passed >= DURATION_MS) return;
+        frame(canvas, passed / 1000f);
+        postInvalidateOnAnimation();
     }
 
     @RequiresApi(33)
-    private static final class Scan extends View {
-        private final RuntimeShader shader = new RuntimeShader(SOURCE);
-        private final Paint paint = new Paint();
-        private long start;
-
-        Scan(Context context, Bitmap bitmap, int tint) {
-            super(context);
-            shader.setInputShader("tex", new BitmapShader(bitmap, Shader.TileMode.CLAMP, Shader.TileMode.CLAMP));
-            shader.setFloatUniform("tint", Color.red(tint) / 255f, Color.green(tint) / 255f, Color.blue(tint) / 255f);
-            paint.setShader(shader);
-        }
-
-        @Override
-        protected void onDraw(Canvas canvas) {
-            if (start == 0L) start = SystemClock.uptimeMillis();
-            float time = (SystemClock.uptimeMillis() - start) / 1000f;
-            if (time >= SECONDS) {
-                post(() -> {
-                    if (getParent() != null) ((ViewGroup) getParent()).removeView(this);
-                });
-                return;
-            }
-            shader.setFloatUniform("size", getWidth(), getHeight());
-            shader.setFloatUniform("time", time);
-            canvas.drawRect(0, 0, getWidth(), getHeight(), paint);
-            postInvalidateOnAnimation();
-        }
+    private void frame(Canvas canvas, float time) {
+        shader.setFloatUniform("size", getWidth(), getHeight());
+        shader.setFloatUniform("time", time);
+        canvas.drawRect(0, 0, getWidth(), getHeight(), paint);
     }
 
     private static final String SOURCE = ""
@@ -82,7 +66,7 @@ final class PixelScan {
             + "uniform float2 size;\n"
             + "uniform float time;\n"
             + "uniform float3 tint;\n"
-            + "const float ROWS = 48.0;\n"
+            + "const float ROWS = 36.0;\n"
             + "float hash(vec2 p) {\n"
             + "    vec3 q = fract(vec3(p.xyx) * vec3(0.1031, 0.1030, 0.0973));\n"
             + "    q += dot(q, q.yzx + 33.33);\n"
@@ -155,7 +139,9 @@ final class PixelScan {
             + "    float haze = exp(-abs(px.x - frontPx) / (size.x * 0.045));\n"
             + "    vec3 light = tint * (tight * 0.45 + min(wide * 0.16, 0.8) + haze * 0.28) + vec3(1.0) * tight * tight * 0.10;\n"
             + "    float fade = 1.0 - smoothstep(1.05, 1.15, time);\n"
-            + "    col.rgb += light * (1.0 - e * 0.7) * fade;\n"
+            + "    vec2 uv = px / size;\n"
+            + "    vec2 edge = smoothstep(0.0, 0.18, uv) * smoothstep(0.0, 0.18, 1.0 - uv);\n"
+            + "    col.rgb += light * (1.0 - e * 0.7) * fade * edge.x * edge.y;\n"
             + "    return half4(col * fade);\n"
             + "}\n";
 }

@@ -724,10 +724,4 @@ public abstract class XoerisGuideActivity extends Activity {
             }
         }
     }
-
-    @Override
-    protected void onPostCreate(Bundle savedInstanceState) {
-        super.onPostCreate(savedInstanceState);
-        PixelScan.reveal(this, accent());
-    }
 }
