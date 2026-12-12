@@ -19,15 +19,26 @@ public final class Transform {
     /** Share of the picture cut from the left, top, right and bottom (0..1 each), or null for none. */
     public final float[] crop;
 
+    /** HLIB.Imaging.Editing look numbers (mask, sharpen, denoise, motion blur), or null for none. */
+    public final float[] look;
+
+    /** This transform moved by a combo animation step: offsets, a scale and opacity multiplier, extra degrees. */
+    public Transform animated(float[] step) {
+        return new Transform(x + step[0], y + step[1], scale * step[2], rotation + step[3], opacity * step[4], grade,
+                crop, look);
+    }
+
     public Transform(float x, float y, float scale, float rotation, float opacity) {
-        this(x, y, scale, rotation, opacity, null, null);
+        this(x, y, scale, rotation, opacity, null, null, null);
     }
 
     public Transform(float x, float y, float scale, float rotation, float opacity, float[] grade) {
-        this(x, y, scale, rotation, opacity, grade, null);
+        this(x, y, scale, rotation, opacity, grade, null, null);
     }
 
-    public Transform(float x, float y, float scale, float rotation, float opacity, float[] grade, float[] crop) {
+    public Transform(float x, float y, float scale, float rotation, float opacity, float[] grade, float[] crop,
+                     float[] look) {
+        this.look = look;
         this.grade = grade;
         this.crop = crop;
         this.x = x;

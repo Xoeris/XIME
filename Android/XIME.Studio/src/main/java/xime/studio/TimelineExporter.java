@@ -390,6 +390,7 @@ public final class TimelineExporter {
                         long intervalUs = 1_000_000L / o.frameRate;
                         boolean interpolate = o.opticalFlow || (segment.smooth && segment.speed < 1f);
                         boost.frameStarts();
+                        Transform animated = segment.transformAt(intoUs / 1000);
                         // Decoding comes before begin(): keeping a frame for interpolation draws off screen.
                         if (interpolate) clip.bracket(sourceUs);
                         else clip.advanceTo(sourceUs, intervalUs);
@@ -399,20 +400,20 @@ public final class TimelineExporter {
                         renderer.begin();
                         if (keepTail) {
                             renderer.into(tail);
-                            if (interpolate) clip.drawBetween(sourceUs, segment.transform);
-                            else clip.draw(segment.transform);
+                            if (interpolate) clip.drawBetween(sourceUs, animated);
+                            else clip.draw(animated);
                             renderer.screen();
                         }
                         if (phase != null) {
                             renderer.into(item);
-                            if (interpolate) clip.drawBetween(sourceUs, segment.transform);
-                            else clip.draw(segment.transform);
+                            if (interpolate) clip.drawBetween(sourceUs, animated);
+                            else clip.draw(animated);
                             renderer.screen();
                             drawPhase(renderer, phase, item, index > 0 ? before : null, after);
                         } else if (interpolate) {
-                            clip.drawBetween(sourceUs, segment.transform);
+                            clip.drawBetween(sourceUs, animated);
                         } else {
-                            clip.draw(segment.transform);
+                            clip.draw(animated);
                         }
                         for (VisualLayer layer : layers) {
                             boolean visible = timelineMs >= layer.startMs

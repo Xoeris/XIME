@@ -16,6 +16,13 @@ public final class VideoSegment {
     /** Below normal speed, make in-between frames instead of repeating them. */
     public final boolean smooth;
     public Effects effects = Effects.NONE;
+    /** A looping HLIB.Imaging.Editing combo animation; 0 is none. */
+    public int combo = 0;
+
+    /** The transform [intoMs] into this segment, with any combo animation applied. */
+    public Transform transformAt(long intoMs) {
+        return combo == 0 ? transform : transform.animated(hlib.imaging.Editing.comboAt(combo, intoMs));
+    }
 
     public VideoSegment(Uri uri, long sourceInMs, long durationMs, float volume) {
         this(uri, sourceInMs, durationMs, volume, Transform.IDENTITY);

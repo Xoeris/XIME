@@ -47,28 +47,52 @@ final class FrameRenderer implements AutoCloseable {
             + "uniform mat4 uTex;\n"
             + "uniform vec4 uCrop;\n"
             + "varying vec2 vUv;\n"
+            + "varying vec2 vRaw;\n"
             + "void main() {\n"
             + "  gl_Position = vec4(aPos, 0.0, 1.0);\n"
+            + "  vRaw = aUv;\n"
             + "  vec2 c = vec2(mix(uCrop.x, 1.0 - uCrop.z, aUv.x), mix(uCrop.w, 1.0 - uCrop.y, aUv.y));\n"
             + "  vUv = (uTex * vec4(c, 0.0, 1.0)).xy;\n"
             + "}\n";
-    /** Enlarged video is resampled with HLIB's sharp filter; uTexel is zero otherwise. */
+    /**
+     * Enlarged video is resampled with HLIB's sharp filter (uTexel is zero otherwise); HLIB's look shader then adds
+     * mask, sharpen, denoise, motion blur and the colour matrix, the same code the preview runs.
+     */
     private static String videoFragment() {
         return "#extension GL_OES_EGL_image_external : require\n"
                 + "precision highp float;\n"
                 + "varying vec2 vUv;\n"
+                + "varying vec2 vRaw;\n"
                 + "uniform samplerExternalOES uFrame;\n"
+                + "uniform mat4 uTex;\n"
+                + "uniform vec4 uCrop;\n"
                 + "uniform float uAlpha;\n"
                 + "uniform vec2 uTexel;\n"
-                + "uniform vec4 uGrade[3];\n"
+                + "uniform vec2 uTap;\n"
+                + "uniform vec4 uLook0;\n"
+                + "uniform vec4 uLook1;\n"
+                + "uniform vec4 uLook2;\n"
+                + "uniform vec4 uG0;\n"
+                + "uniform vec4 uG1;\n"
+                + "uniform vec4 uG2;\n"
                 + "uniform float uGraded;\n"
+                + "uniform float uLooked;\n"
                 + "vec4 sourceAt(vec2 uv) { return texture2D(uFrame, uv); }\n"
                 + Editing.scaleGlsl()
+                + "vec2 toSource(vec2 d) {\n"
+                + "  vec2 c = vec2(mix(uCrop.x, 1.0 - uCrop.z, d.x), mix(uCrop.w, 1.0 - uCrop.y, d.y));\n"
+                + "  return (uTex * vec4(c, 0.0, 1.0)).xy;\n"
+                + "}\n"
+                + "vec4 frameAt(vec2 d) { return uTexel.x > 0.0 ? sharpAt(toSource(d), uTexel) : sourceAt(toSource(d)); }\n"
+                + Editing.lookGlsl()
                 + "void main() {\n"
-                + "  vec4 c = uTexel.x > 0.0 ? sharpAt(vUv, uTexel) : sourceAt(vUv);\n"
-                + "  if (uGraded > 0.5) c.rgb = clamp(vec3(dot(uGrade[0].xyz, c.rgb) + uGrade[0].w,\n"
-                + "      dot(uGrade[1].xyz, c.rgb) + uGrade[1].w, dot(uGrade[2].xyz, c.rgb) + uGrade[2].w), 0.0, 1.0);\n"
-                + "  gl_FragColor = vec4(c.rgb, 1.0) * uAlpha;\n"
+                + "  vec4 c;\n"
+                + "  if (uLooked > 0.5) c = lookApply(vRaw);\n"
+                + "  else {\n"
+                + "    c = uTexel.x > 0.0 ? sharpAt(vUv, uTexel) : sourceAt(vUv);\n"
+                + "    c = vec4(c.rgb, 1.0);\n"
+                + "  }\n"
+                + "  gl_FragColor = vec4(c.rgb, 1.0) * (uAlpha * c.a);\n"
                 + "}\n";
     }
     // Android bitmaps are premultiplied, so opacity scales all four channels.
@@ -276,17 +300,26 @@ final class FrameRenderer implements AutoCloseable {
         if (enlarged) GLES20.glUniform2f(texel, 1f / videoWidth, 1f / videoHeight);
         GLES20.glUniform4f(GLES20.glGetUniformLocation(videoProgram, "uCrop"), cut[0], cut[1], cut[2], cut[3]);
         float[] g = transform.grade;
+        float[] look = transform.look;
         GLES20.glUniform1f(GLES20.glGetUniformLocation(videoProgram, "uGraded"), g == null ? 0f : 1f);
+        GLES20.glUniform1f(GLES20.glGetUniformLocation(videoProgram, "uLooked"), g != null || look != null ? 1f : 0f);
         if (g != null) {
-            float[] rows = {g[0], g[1], g[2], g[4], g[5], g[6], g[7], g[9], g[10], g[11], g[12], g[14]};
-            GLES20.glUniform4fv(GLES20.glGetUniformLocation(videoProgram, "uGrade"), 3, rows, 0);
+            GLES20.glUniform4f(GLES20.glGetUniformLocation(videoProgram, "uG0"), g[0], g[1], g[2], g[4]);
+            GLES20.glUniform4f(GLES20.glGetUniformLocation(videoProgram, "uG1"), g[5], g[6], g[7], g[9]);
+            GLES20.glUniform4f(GLES20.glGetUniformLocation(videoProgram, "uG2"), g[10], g[11], g[12], g[14]);
         }
+        float[] l = look == null ? new float[Editing.LOOK] : look;
+        GLES20.glUniform4f(GLES20.glGetUniformLocation(videoProgram, "uLook0"), l[0], l[1], l[2], l[3]);
+        GLES20.glUniform4f(GLES20.glGetUniformLocation(videoProgram, "uLook1"), l[4], l[5], l[6], l[7]);
+        GLES20.glUniform4f(GLES20.glGetUniformLocation(videoProgram, "uLook2"), l[8], l[9], size[0] / size[1], 0f);
+        GLES20.glUniform2f(GLES20.glGetUniformLocation(videoProgram, "uTap"), 1f / size[0], 1f / size[1]);
         quad(videoProgram, GLES11Ext.GL_TEXTURE_EXTERNAL_OES, video.texture, video.matrix, size, upright(rotation),
                 transform);
         GLES20.glUseProgram(videoProgram);
         GLES20.glUniform2f(texel, 0f, 0f);
         GLES20.glUniform4f(GLES20.glGetUniformLocation(videoProgram, "uCrop"), 0f, 0f, 0f, 0f);
         GLES20.glUniform1f(GLES20.glGetUniformLocation(videoProgram, "uGraded"), 0f);
+        GLES20.glUniform1f(GLES20.glGetUniformLocation(videoProgram, "uLooked"), 0f);
     }
 
     /** Texture coordinates for the corners (bottom-left, bottom-right, top-left, top-right) of an upright frame. */
