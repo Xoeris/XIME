@@ -944,7 +944,10 @@ public final class CardMorpher {
                 return;
             }
             view.getImageMatrix().mapRect(heroRect);
-            heroRect.offset(at[0] - own[0] + view.getPaddingLeft(), at[1] - own[1] + view.getPaddingTop());
+            // A view as tall as the window ends up at its top: the viewer is still pushed down by the
+            // status bar inset at this point and slides back once the bar hides.
+            int top = view.getHeight() >= getHeight() ? 0 : at[1] - own[1];
+            heroRect.offset(at[0] - own[0] + view.getPaddingLeft(), top + view.getPaddingTop());
         }
 
         private void drawHero(Canvas canvas) {
