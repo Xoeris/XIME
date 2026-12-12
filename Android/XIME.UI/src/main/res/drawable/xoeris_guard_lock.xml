@@ -1,0 +1,10 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Converted from Designs/Drawables/xoeris_lock.svg -->
+<vector xmlns:android="http://schemas.android.com/apk/res/android" android:width="24dp" android:height="24dp"
+    android:viewportWidth="256" android:viewportHeight="256">
+    <path android:strokeColor="#FFFFFFFF" android:strokeWidth="16" android:strokeLineCap="round"
+        android:strokeLineJoin="round" android:pathData="M72,112H184A22,22 0 0,1 206,134V196A22,22 0 0,1 184,218H72A22,22 0 0,1 50,196V134A22,22 0 0,1 72,112Z" />
+    <path android:strokeColor="#FFFFFFFF" android:strokeWidth="16" android:strokeLineCap="round"
+        android:strokeLineJoin="round" android:pathData="M84,112V82A44,44 0 0,1 172,82V112" />
+    <path android:fillColor="#FFFFFFFF" android:pathData="M113,165a15,15 0 1,0 30,0a15,15 0 1,0 -30,0Z" />
+</vector>

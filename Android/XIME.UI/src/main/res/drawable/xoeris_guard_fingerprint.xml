@@ -1,0 +1,13 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Converted from Designs/Drawables/xoeris_fingerprint.svg -->
+<vector xmlns:android="http://schemas.android.com/apk/res/android" android:width="24dp" android:height="24dp"
+    android:viewportWidth="256" android:viewportHeight="256">
+    <path android:strokeColor="#FFFFFFFF" android:strokeWidth="16" android:strokeLineCap="round"
+        android:strokeLineJoin="round" android:pathData="M52,92C68,60 96,44 128,44S188,60 204,92" />
+    <path android:strokeColor="#FFFFFFFF" android:strokeWidth="16" android:strokeLineCap="round"
+        android:strokeLineJoin="round" android:pathData="M52,168C56,152 58,142 58,128A70,70 0 0,1 198,128C198,140 199,150 202,160" />
+    <path android:strokeColor="#FFFFFFFF" android:strokeWidth="16" android:strokeLineCap="round"
+        android:strokeLineJoin="round" android:pathData="M86,206C94,184 98,160 98,128A30,30 0 0,1 158,128C158,170 164,190 172,206" />
+    <path android:strokeColor="#FFFFFFFF" android:strokeWidth="16" android:strokeLineCap="round"
+        android:strokeLineJoin="round" android:pathData="M128,128C128,170 124,198 116,220" />
+</vector>

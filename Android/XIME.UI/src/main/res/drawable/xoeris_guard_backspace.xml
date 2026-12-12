@@ -1,0 +1,9 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Converted from Designs/Drawables/xoeris_backspace.svg -->
+<vector xmlns:android="http://schemas.android.com/apk/res/android" android:width="24dp" android:height="24dp"
+    android:viewportWidth="256" android:viewportHeight="256">
+    <path android:strokeColor="#FFFFFFFF" android:strokeWidth="16" android:strokeLineCap="round"
+        android:strokeLineJoin="round" android:pathData="M86,56H212A18,18 0 0,1 230,74V182A18,18 0 0,1 212,200H86L26,128Z" />
+    <path android:strokeColor="#FFFFFFFF" android:strokeWidth="16" android:strokeLineCap="round"
+        android:strokeLineJoin="round" android:pathData="M120,100L176,156M176,100L120,156" />
+</vector>

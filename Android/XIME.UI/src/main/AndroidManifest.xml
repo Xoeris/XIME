@@ -1,5 +1,6 @@
 <?xml version="1.0" encoding="utf-8"?>
 <manifest xmlns:android="http://schemas.android.com/apk/res/android">
+    <uses-permission android:name="android.permission.USE_BIOMETRIC" />
     <application>
         <property
             android:name="android.window.PROPERTY_ACTIVITY_EMBEDDING_SPLITS_ENABLED"
@@ -24,5 +25,6 @@
                 <data android:scheme="xoeris-auth" android:host="callback" />
             </intent-filter>
         </activity>
+        <activity android:name="xime.ui.security.XoerisLockActivity" android:exported="false" android:theme="@android:style/Theme.DeviceDefault.NoActionBar" />
     </application>
 </manifest>
