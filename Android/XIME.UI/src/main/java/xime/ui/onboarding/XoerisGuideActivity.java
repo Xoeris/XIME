@@ -8,6 +8,10 @@ import android.content.Intent;
 import android.content.pm.PackageManager;
 import android.graphics.Canvas;
 import android.graphics.Color;
+import android.graphics.drawable.Drawable;
+import android.graphics.PixelFormat;
+import android.graphics.PathMeasure;
+import android.graphics.ColorFilter;
 import android.graphics.Paint;
 import android.graphics.Path;
 import android.graphics.Typeface;
@@ -35,21 +39,39 @@ public abstract class XoerisGuideActivity extends Activity {
     /** What a page's main button asks for. */
     public static final int NONE = 0, FILES = 1, PHOTOS = 2, MUSIC = 3, NOTIFICATIONS = 4, CAMERA = 5,
             MICROPHONE = 6;
-    /** The preview drawn on a page. */
-    public static final int GRID = 0, LIST = 1, PLAYER = 2, CODE = 3, TIMELINE = 4, BROWSER = 5, CARD = 6,
-            LOCK = 7, ALERT = 8, DONE = 9, CHART = 10, WAVE = 11;
+    /** The outline of the panel that holds a page's words. */
+    public enum Edge { CHAMFER, WAVE, ARCH, SWEEP, TERMINAL, FLOATING, FILM, RECEIPT }
+
+    /** How progress is marked. */
+    public enum Marks { DOTS, SQUARES, LINE, DIAMONDS, PROMPT, ORBIT, FRAMES, STUBS }
+
+    /** What makes one app's guide look like that app. */
+    public static final class Look {
+        final Edge edge;
+        final Marks marks;
+        final float corner;
+        final Typeface type;
+        final int surface;
+
+        public Look(Edge edge, Marks marks, float corner, Typeface type, int surface) {
+            this.edge = edge;
+            this.marks = marks;
+            this.corner = corner;
+            this.type = type;
+            this.surface = surface;
+        }
+    }
 
     public static final class Page {
         final String title, message;
-        final int art, permission;
+        final int permission;
         final String[] points;
 
-        public Page(int art, String title, String message, String... points) {
-            this(art, NONE, title, message, points);
+        public Page(String title, String message, String... points) {
+            this(NONE, title, message, points);
         }
 
-        private Page(int art, int permission, String title, String message, String[] points) {
-            this.art = art;
+        private Page(int permission, String title, String message, String[] points) {
             this.permission = permission;
             this.title = title;
             this.message = message;
@@ -58,10 +80,7 @@ public abstract class XoerisGuideActivity extends Activity {
 
         /** A page that explains one permission and asks for it only when its button is pressed. */
         public static Page ask(int permission, String title, String message, String... points) {
-            int art = permission == NOTIFICATIONS ? ALERT : permission == FILES ? LIST
-                    : permission == PHOTOS ? GRID : permission == MUSIC ? PLAYER
-                    : permission == CAMERA ? CARD : WAVE;
-            return new Page(art, permission, title, message, points);
+            return new Page(permission, title, message, points);
         }
     }
 
@@ -69,11 +88,13 @@ public abstract class XoerisGuideActivity extends Activity {
     private static final int REQUEST = 41;
 
     private final List<Page> pages = new ArrayList<>();
+    private Look look;
     private Art art;
     private Indicator indicator;
     private TextView counter, skip, quiet, main;
     private LinearLayout panel, words;
-    private GradientDrawable panelShape, mainShape;
+    private EdgeShape panelShape;
+    private GradientDrawable mainShape;
     private View root;
     private ValueAnimator morph;
     private int panelColor, mainColor, backTint;
@@ -87,6 +108,11 @@ public abstract class XoerisGuideActivity extends Activity {
 
     protected abstract int accent();
 
+    protected abstract Look look();
+
+    /** Draws one page's picture on a 320 x 300 sheet. Shapes morph into the next page's in drawing order. */
+    protected abstract void draw(Sheet sheet, int page);
+
     /** Where the guide leads. */
     protected abstract Class<? extends Activity> home();
 
@@ -99,6 +125,7 @@ public abstract class XoerisGuideActivity extends Activity {
         super.onCreate(state);
         pages.addAll(pages());
         accent = accent();
+        look = look();
         if (state != null) index = state.getInt("page");
         getWindow().setStatusBarColor(0xFF0F0F0F);
         getWindow().setNavigationBarColor(0xFF0F0F0F);
@@ -197,9 +224,11 @@ public abstract class XoerisGuideActivity extends Activity {
 
         panel = new LinearLayout(this);
         panel.setOrientation(LinearLayout.VERTICAL);
-        panel.setPadding(dp(24), dp(22), dp(24), dp(20));
-        panelShape = round(0xFF1C1C1E, 32);
+        panelShape = new EdgeShape(look.edge);
         panel.setBackground(panelShape);
+        boolean deep = look.edge == Edge.WAVE || look.edge == Edge.ARCH || look.edge == Edge.RECEIPT
+                || look.edge == Edge.FILM;
+        panel.setPadding(dp(24), dp(deep ? 40 : 22), dp(24), dp(20));
         words = new LinearLayout(this);
         words.setOrientation(LinearLayout.VERTICAL);
         panel.addView(words, new LinearLayout.LayoutParams(-1, -2));
@@ -208,11 +237,11 @@ public abstract class XoerisGuideActivity extends Activity {
         quiet = text("", 15, Color.WHITE, true);
         quiet.setGravity(Gravity.CENTER);
         quiet.setSingleLine();
-        quiet.setBackground(round(0x22FFFFFF, 28));
+        quiet.setBackground(round(0x22FFFFFF, look.corner));
         buttons.addView(quiet, new LinearLayout.LayoutParams(0, dp(56), 0f));
         main = text("", 16, Color.BLACK, true);
         main.setGravity(Gravity.CENTER);
-        mainShape = round(Color.WHITE, 28);
+        mainShape = round(Color.WHITE, look.corner);
         main.setBackground(mainShape);
         buttons.addView(main, new LinearLayout.LayoutParams(0, dp(56), 2f));
         panel.addView(buttons, below(18));
@@ -230,7 +259,7 @@ public abstract class XoerisGuideActivity extends Activity {
         final int oldHeight = panel.getHeight();
         if (morph != null) morph.cancel();
 
-        indicator.target(index, index % 3 == 1, animate);
+        indicator.target(index, animate);
         counter.setText((index + 1) + " / " + pages.size());
         skip.setVisibility(last ? View.INVISIBLE : View.VISIBLE);
         art.target(page, index, animate);
@@ -246,7 +275,7 @@ public abstract class XoerisGuideActivity extends Activity {
         for (String point : page.points) {
             TextView row = text(point, 14, Color.WHITE, false);
             row.setPadding(dp(16), dp(10), dp(16), dp(10));
-            row.setBackground(round(0x18FFFFFF, 16));
+            row.setBackground(round(0x18FFFFFF, Math.min(look.corner, 16)));
             words.addView(row, below(10));
         }
 
@@ -260,7 +289,7 @@ public abstract class XoerisGuideActivity extends Activity {
         quiet.setOnClickListener(v -> go(asking ? 1 : -1));
 
         // Where the shapes are heading.
-        final int[] panelTo = {mix(0xFF1C1C1E, accent, index % 4 == 2 ? 0.16f : index % 4 == 0 ? 0f : 0.07f)};
+        final int[] panelTo = {mix(look.surface, accent, index % 4 == 2 ? 0.16f : index % 4 == 0 ? 0f : 0.07f)};
         final int mainTo = index % 4 == 0 ? Color.WHITE : accent;
         final float quietTo = secondary == null ? 0f : 1f;
         final int tintTo = tint(accent, 30 + (index % 4) * 10);
@@ -371,11 +400,11 @@ public abstract class XoerisGuideActivity extends Activity {
         view.setText(value);
         view.setTextSize(size);
         view.setTextColor(color);
-        if (bold) view.setTypeface(Typeface.DEFAULT_BOLD);
+        view.setTypeface(look.type, bold ? Typeface.BOLD : Typeface.NORMAL);
         return view;
     }
 
-    private GradientDrawable round(int color, int radius) {
+    private GradientDrawable round(int color, float radius) {
         GradientDrawable drawable = new GradientDrawable();
         drawable.setColor(color);
         drawable.setCornerRadius(dp(radius));
@@ -396,39 +425,159 @@ public abstract class XoerisGuideActivity extends Activity {
         return Math.round(value * getResources().getDisplayMetrics().density);
     }
 
-    /** A rounded, possibly turned piece of a preview. Every drawing is a list of these, so one can become another. */
-    private static final class Piece {
-        float x, y, w, h, r, turn, point;
-        int color;
+    private static final int POINTS = 72;
 
-        Piece(float x, float y, float w, float h, float r, float turn, float point, int color) {
-            this.x = x;
-            this.y = y;
-            this.w = w;
-            this.h = h;
-            this.r = r;
-            this.turn = turn;
-            this.point = point;
+    /** One outline, kept as evenly spaced points so that any shape can flow into any other. */
+    private static final class Shape {
+        final float[] at;
+        final int color;
+
+        Shape(float[] at, int color) {
+            this.at = at;
             this.color = color;
         }
 
-        static Piece between(Piece a, Piece b, float f) {
-            return new Piece(a.x + (b.x - a.x) * f, a.y + (b.y - a.y) * f, a.w + (b.w - a.w) * f,
-                    a.h + (b.h - a.h) * f, a.r + (b.r - a.r) * f, a.turn + (b.turn - a.turn) * f,
-                    a.point + (b.point - a.point) * f, mix(a.color, b.color, f));
+        static Shape nothing() {
+            float[] at = new float[POINTS * 2];
+            for (int i = 0; i < POINTS; i++) {
+                at[i * 2] = 160;
+                at[i * 2 + 1] = 150;
+            }
+            return new Shape(at, 0);
         }
 
-        /** Where a piece comes from or goes to when the other drawing has none for it. */
-        static Piece gone() {
-            return new Piece(160, 150, 0, 0, 0, 0, 0, 0x001C1C1E);
+        static Shape between(Shape a, Shape b, float f) {
+            float[] at = new float[POINTS * 2];
+            for (int i = 0; i < at.length; i++) at[i] = a.at[i] + (b.at[i] - a.at[i]) * f;
+            return new Shape(at, mix(a.color, b.color, Math.max(0f, Math.min(1f, f))));
         }
     }
 
-    /** A drawn preview of the screen the page talks about, on a 320 x 300 sheet, morphing between pages. */
+    private static final class Label {
+        final float x, y, size;
+        final int color;
+        final String value;
+        final boolean centred;
+
+        Label(float x, float y, float size, int color, String value, boolean centred) {
+            this.x = x;
+            this.y = y;
+            this.size = size;
+            this.color = color;
+            this.value = value;
+            this.centred = centred;
+        }
+    }
+
+    /** What an app draws a page with. */
+    public static final class Sheet {
+        public static final int CARD = 0xFF1C1C1E, HIGH = 0xFF2C2C2E, INK = 0xFF6E6E73, WHITE = 0xFFFFFFFF,
+                BLACK = 0xFF000000, BACK = 0xFF0F0F0F;
+        public final int accent, soft, faint;
+        private final List<Shape> shapes = new ArrayList<>();
+        private final List<Label> labels = new ArrayList<>();
+
+        Sheet(int accent) {
+            this.accent = accent;
+            this.soft = tint(accent, 120);
+            this.faint = tint(accent, 45);
+        }
+
+        private void add(Path path, int color) {
+            PathMeasure measure = new PathMeasure(path, true);
+            float length = measure.getLength();
+            float[] at = new float[POINTS * 2], point = new float[2];
+            for (int i = 0; i < POINTS; i++) {
+                measure.getPosTan(length * i / POINTS, point, null);
+                at[i * 2] = point[0];
+                at[i * 2 + 1] = point[1];
+            }
+            shapes.add(new Shape(at, color));
+        }
+
+        public void box(float x, float y, float w, float h, float r, int color) {
+            Path path = new Path();
+            path.addRoundRect(x, y, x + w, y + h, r, r, Path.Direction.CW);
+            add(path, color);
+        }
+
+        public void dot(float x, float y, float r, int color) {
+            Path path = new Path();
+            path.addCircle(x, y, r, Path.Direction.CW);
+            add(path, color);
+        }
+
+        /** A closed outline through x, y pairs. */
+        public void poly(int color, float... at) {
+            Path path = new Path();
+            path.moveTo(at[0], at[1]);
+            for (int i = 2; i < at.length; i += 2) path.lineTo(at[i], at[i + 1]);
+            path.close();
+            add(path, color);
+        }
+
+        public void hex(float x, float y, float r, int color) {
+            float[] at = new float[12];
+            for (int i = 0; i < 6; i++) {
+                double angle = Math.PI / 3 * i - Math.PI / 2;
+                at[i * 2] = x + (float) Math.cos(angle) * r;
+                at[i * 2 + 1] = y + (float) Math.sin(angle) * r;
+            }
+            poly(color, at);
+        }
+
+        public void line(float x1, float y1, float x2, float y2, float width, int color) {
+            float dx = x2 - x1, dy = y2 - y1, length = (float) Math.max(0.01, Math.hypot(dx, dy));
+            float ox = -dy / length * width / 2, oy = dx / length * width / 2;
+            poly(color, x1 + ox, y1 + oy, x2 + ox, y2 + oy, x2 - ox, y2 - oy, x1 - ox, y1 - oy);
+        }
+
+        /** Part of a ring, or a slice of pie when the thickness equals the radius. */
+        public void arc(float x, float y, float r, float thick, float start, float sweep, int color) {
+            int steps = 36;
+            float[] at = new float[(steps + 1) * 4];
+            for (int i = 0; i <= steps; i++) {
+                double angle = Math.toRadians(start + sweep * i / steps);
+                at[i * 2] = x + (float) Math.cos(angle) * r;
+                at[i * 2 + 1] = y + (float) Math.sin(angle) * r;
+                int back = at.length - 2 - i * 2;
+                at[back] = x + (float) Math.cos(angle) * (r - thick);
+                at[back + 1] = y + (float) Math.sin(angle) * (r - thick);
+            }
+            poly(color, at);
+        }
+
+        /** A ribbon that waves from left to right. */
+        public void wave(float x, float y, float width, float amplitude, float period, float thick, float phase,
+                         int color) {
+            int steps = 40;
+            float[] at = new float[(steps + 1) * 4];
+            for (int i = 0; i <= steps; i++) {
+                float px = x + width * i / steps;
+                float py = y + (float) Math.sin((px / period + phase) * Math.PI * 2) * amplitude;
+                at[i * 2] = px;
+                at[i * 2 + 1] = py - thick / 2;
+                int back = at.length - 2 - i * 2;
+                at[back] = px;
+                at[back + 1] = py + thick / 2;
+            }
+            poly(color, at);
+        }
+
+        public void text(float x, float y, float size, int color, String value) {
+            labels.add(new Label(x, y, size, color, value, false));
+        }
+
+        public void middle(float x, float y, float size, int color, String value) {
+            labels.add(new Label(x, y, size, color, value, true));
+        }
+    }
+
     private final class Art extends View {
         private final Paint paint = new Paint(Paint.ANTI_ALIAS_FLAG);
         private final Path path = new Path();
-        private List<Piece> from = new ArrayList<>(), to = new ArrayList<>(), building;
+        private List<Shape> from = new ArrayList<>(), to = new ArrayList<>();
+        private List<Label> oldLabels = new ArrayList<>(), labels = new ArrayList<>();
         private float progress = 1f;
         private ValueAnimator animator;
 
@@ -436,10 +585,14 @@ public abstract class XoerisGuideActivity extends Activity {
             super(context);
         }
 
-        void target(Page page, int seed, boolean animate) {
+        void target(Page page, int index, boolean animate) {
             if (animator != null) animator.cancel();
             from = current();
-            to = pieces(page, seed);
+            oldLabels = labels;
+            Sheet sheet = new Sheet(accent);
+            XoerisGuideActivity.this.draw(sheet, index);
+            to = sheet.shapes;
+            labels = sheet.labels;
             setContentDescription(page.title);
             if (!animate) {
                 progress = 1f;
@@ -448,8 +601,8 @@ public abstract class XoerisGuideActivity extends Activity {
             }
             progress = 0f;
             animator = ValueAnimator.ofFloat(0f, 1f);
-            animator.setDuration(640);
-            animator.setInterpolator(new android.view.animation.OvershootInterpolator(0.9f));
+            animator.setDuration(680);
+            animator.setInterpolator(new android.view.animation.OvershootInterpolator(0.8f));
             animator.addUpdateListener(a -> {
                 progress = (float) a.getAnimatedValue();
                 invalidate();
@@ -457,155 +610,26 @@ public abstract class XoerisGuideActivity extends Activity {
             animator.start();
         }
 
-        private List<Piece> current() {
-            List<Piece> now = new ArrayList<>();
+        private List<Shape> current() {
+            List<Shape> now = new ArrayList<>();
             int count = Math.max(from.size(), to.size());
-            float colorSafe = progress;
             for (int i = 0; i < count; i++) {
-                Piece a = i < from.size() ? from.get(i) : Piece.gone();
-                Piece b = i < to.size() ? to.get(i) : Piece.gone();
-                Piece piece = Piece.between(a, b, colorSafe);
-                // The shape may overshoot; its colour must not.
-                piece.color = mix(a.color, b.color, Math.max(0f, Math.min(1f, colorSafe)));
-                now.add(piece);
+                Shape b = i < to.size() ? to.get(i) : Shape.nothing();
+                Shape a = i < from.size() ? from.get(i) : Shape.nothing();
+                now.add(progress >= 1f ? b : Shape.between(a, b, progress));
             }
             return now;
         }
 
-        private void box(float x, float y, float w, float h, float r, int color) {
-            building.add(new Piece(x, y, w, h, r, 0, 0, color));
-        }
-
-        private void dot(float x, float y, float r, int color) {
-            building.add(new Piece(x - r, y - r, r * 2, r * 2, r, 0, 0, color));
-        }
-
-        private void line(float x1, float y1, float x2, float y2, float width, int color) {
-            float length = (float) Math.hypot(x2 - x1, y2 - y1) + width;
-            float turn = (float) Math.toDegrees(Math.atan2(y2 - y1, x2 - x1));
-            building.add(new Piece((x1 + x2 - length) / 2, (y1 + y2 - width) / 2, length, width, width / 2,
-                    turn, 0, color));
-        }
-
-        private void triangle(float x, float y, float size, int color) {
-            building.add(new Piece(x - size * 0.4f, y - size * 0.6f, size, size * 1.2f, 0, 0, 1, color));
-        }
-
-        private List<Piece> pieces(Page page, int seed) {
-            building = new ArrayList<>();
-            final int card = 0xFF1C1C1E, high = 0xFF2C2C2E, ink = 0xFF6E6E73;
-            final int soft = tint(accent, 110);
-            box(36, 8, 248, 284, 30, card);
-            switch (page.art) {
-                case GRID:
-                    box(56, 28, 110, 12, 6, high);
-                    for (int i = 0; i < 12; i++) {
-                        float x = 56 + (i % 3) * 71, y = 52 + (i / 3) * 56;
-                        box(x, y, 66, 51, 10, (i + seed) % 4 == 0 ? accent : (i + seed) % 3 == 0 ? soft : high);
-                    }
-                    break;
-                case LIST:
-                    box(56, 28, 208, 30, 15, high);
-                    for (int i = 0; i < 4; i++) {
-                        float y = 72 + i * 50;
-                        box(56, y, 38, 38, 11, i == seed % 4 ? accent : soft);
-                        box(106, y + 6, 100 + (i * 23 + seed * 11) % 50, 10, 5, ink);
-                        box(106, y + 24, 60 + (i * 17) % 40, 8, 4, high);
-                    }
-                    break;
-                case PLAYER:
-                    box(90, 30, 140, 140, 24, soft);
-                    dot(160, 100, 34, accent);
-                    dot(160, 100, 9, card);
-                    box(80, 186, 160, 12, 6, ink);
-                    box(110, 208, 100, 8, 4, high);
-                    box(60, 234, 200, 6, 3, high);
-                    box(60, 234, 60 + (seed * 29) % 120, 6, 3, accent);
-                    dot(160, 266, 18, Color.WHITE);
-                    triangle(161, 266, 14, Color.BLACK);
-                    triangle(214, 266, 12, ink);
-                    triangle(106, 266, 12, ink);
-                    break;
-                case CODE:
-                    dot(58, 32, 5, accent);
-                    dot(74, 32, 5, soft);
-                    dot(90, 32, 5, high);
-                    for (int i = 0; i < 10; i++) {
-                        float y = 56 + i * 22, indent = ((i + seed) % 4) * 16;
-                        box(56, y, 10, 8, 3, high);
-                        box(78 + indent, y, 36 + (i * 31) % 60, 8, 4, i % 3 == 0 ? accent : soft);
-                        box(122 + indent + (i * 31) % 60, y, 20 + (i * 13) % 40, 8, 4, ink);
-                    }
-                    break;
-                case TIMELINE:
-                    box(56, 28, 208, 130, 14, high);
-                    triangle(162, 93, 34, Color.WHITE);
-                    for (int i = 0; i < 3; i++) {
-                        float y = 176 + i * 34;
-                        box(56 + i * 22, y, 96 + i * 18, 26, 8, i == 0 ? accent : soft);
-                        box(166 + i * 30, y, 90 - i * 24, 26, 8, high);
-                    }
-                    line(150 + seed * 6, 168, 150 + seed * 6, 276, 3, Color.WHITE);
-                    break;
-                case BROWSER:
-                    box(56, 28, 208, 30, 15, high);
-                    dot(74, 43, 6, accent);
-                    box(90, 39, 110, 8, 4, ink);
-                    box(56, 72, 208, 80, 16, soft);
-                    for (int i = 0; i < 8; i++) {
-                        float x = 80 + (i % 4) * 53, y = 186 + (i / 4) * 58;
-                        dot(x, y, 18, (i + seed) % 3 == 0 ? accent : high);
-                        box(x - 16, y + 24, 32, 6, 3, ink);
-                    }
-                    break;
-                case CARD:
-                    box(56, 34, 208, 112, 18, accent);
-                    box(74, 54, 34, 26, 6, tint(Color.WHITE, 190));
-                    box(74, 108, 110, 9, 4, tint(Color.BLACK, 140));
-                    for (int i = 0; i < 49; i++) {
-                        if ((i * 7 + seed * 3) % 5 < 3) box(118 + (i % 7) * 12, 168 + (i / 7) * 12, 10, 10, 2, Color.WHITE);
-                    }
-                    line(96, 168, 96, 250, 4, accent);
-                    line(224, 168, 224, 250, 4, accent);
-                    break;
-                case LOCK:
-                    box(114, 40, 92, 90, 44, accent);
-                    box(132, 58, 56, 70, 28, card);
-                    box(100, 104, 120, 92, 20, accent);
-                    dot(160, 148, 13, card);
-                    for (int i = 0; i < 4; i++) dot(112 + i * 32, 240, 9, i < 2 + seed % 3 ? Color.WHITE : high);
-                    break;
-                case ALERT:
-                    for (int i = 0; i < 3; i++) {
-                        float y = 48 + i * 74;
-                        box(52, y, 216, 62, 18, high);
-                        dot(82, y + 31, 15, i == 0 ? accent : soft);
-                        box(108, y + 17, 110 - i * 14, 10, 5, ink);
-                        box(108, y + 36, 140 - i * 20, 8, 4, tint(Color.WHITE, 40));
-                    }
-                    break;
-                case CHART:
-                    box(56, 28, 120, 12, 6, high);
-                    for (int i = 0; i < 6; i++) {
-                        float h = 50 + ((i + seed) * 47) % 150;
-                        box(60 + i * 34, 250 - h, 24, h, 8, i == seed % 6 ? accent : soft);
-                    }
-                    line(56, 264, 264, 264, 3, high);
-                    break;
-                case WAVE:
-                    for (int i = 0; i < 17; i++) {
-                        float h = 14 + ((i + seed) * 37) % 96;
-                        line(64 + i * 12, 150 - h / 2, 64 + i * 12, 150 + h / 2, 7, i % 3 == 0 ? accent : soft);
-                    }
-                    break;
-                default:
-                    dot(160, 138, 84, soft);
-                    dot(160, 138, 60, accent);
-                    line(132, 140, 152, 160, 13, Color.BLACK);
-                    line(152, 160, 192, 118, 13, Color.BLACK);
-                    box(90, 250, 140, 10, 5, high);
+        private void write(Canvas canvas, List<Label> words, float alpha) {
+            for (Label label : words) {
+                paint.setColor(label.color);
+                paint.setAlpha(Math.round(Color.alpha(label.color) * alpha));
+                paint.setTextSize(label.size);
+                paint.setTypeface(Typeface.create(look.type, Typeface.BOLD));
+                paint.setTextAlign(label.centred ? Paint.Align.CENTER : Paint.Align.LEFT);
+                canvas.drawText(label.value, label.x, label.y, paint);
             }
-            return building;
         }
 
         @Override
@@ -613,52 +637,141 @@ public abstract class XoerisGuideActivity extends Activity {
             float scale = Math.min(getWidth() / 320f, getHeight() / 300f);
             canvas.translate((getWidth() - 320 * scale) / 2f, (getHeight() - 300 * scale) / 2f);
             canvas.scale(scale, scale);
-            for (Piece piece : current()) {
-                if (piece.w <= 0 || piece.h <= 0) continue;
-                paint.setColor(piece.color);
-                canvas.save();
-                canvas.rotate(piece.turn, piece.x + piece.w / 2, piece.y + piece.h / 2);
-                if (piece.point > 0.5f) {
-                    path.reset();
-                    path.moveTo(piece.x, piece.y);
-                    path.lineTo(piece.x + piece.w, piece.y + piece.h / 2);
-                    path.lineTo(piece.x, piece.y + piece.h);
-                    path.close();
-                    canvas.drawPath(path, paint);
-                } else {
-                    float r = Math.max(0, Math.min(piece.r, Math.min(piece.w, piece.h) / 2));
-                    canvas.drawRoundRect(piece.x, piece.y, piece.x + piece.w, piece.y + piece.h, r, r, paint);
-                }
-                canvas.restore();
+            for (Shape shape : current()) {
+                if (Color.alpha(shape.color) == 0) continue;
+                paint.setColor(shape.color);
+                path.reset();
+                path.moveTo(shape.at[0], shape.at[1]);
+                for (int i = 2; i < shape.at.length; i += 2) path.lineTo(shape.at[i], shape.at[i + 1]);
+                path.close();
+                canvas.drawPath(path, paint);
             }
+            float f = Math.max(0f, Math.min(1f, progress));
+            write(canvas, oldLabels, Math.max(0f, 1f - f * 3f));
+            write(canvas, labels, Math.max(0f, (f - 0.55f) / 0.45f));
         }
     }
 
-    /** Page dots that stretch into segments and back. */
+    /** The words' panel, cut to the app's own outline. */
+    private final class EdgeShape extends Drawable {
+        private final Paint paint = new Paint(Paint.ANTI_ALIAS_FLAG);
+        private final Paint detail = new Paint(Paint.ANTI_ALIAS_FLAG);
+        private final Path path = new Path();
+        private final Edge edge;
+
+        EdgeShape(Edge edge) {
+            this.edge = edge;
+        }
+
+        void setColor(int color) {
+            paint.setColor(color);
+            invalidateSelf();
+        }
+
+        @Override
+        public void draw(Canvas canvas) {
+            float w = getBounds().width(), h = getBounds().height(), u = dp(1);
+            path.reset();
+            switch (edge) {
+                case CHAMFER:
+                    path.moveTo(0, 34 * u);
+                    path.lineTo(34 * u, 0);
+                    path.lineTo(w * 0.62f, 0);
+                    path.lineTo(w * 0.62f + 16 * u, 16 * u);
+                    path.lineTo(w, 16 * u);
+                    path.lineTo(w, h);
+                    path.lineTo(0, h);
+                    break;
+                case WAVE:
+                    path.moveTo(0, 22 * u);
+                    path.cubicTo(w * 0.25f, -10 * u, w * 0.45f, 46 * u, w * 0.72f, 22 * u);
+                    path.cubicTo(w * 0.86f, 10 * u, w * 0.95f, 10 * u, w, 18 * u);
+                    path.lineTo(w, h);
+                    path.lineTo(0, h);
+                    break;
+                case ARCH:
+                    path.moveTo(0, 46 * u);
+                    path.quadTo(w / 2, -34 * u, w, 46 * u);
+                    path.lineTo(w, h);
+                    path.lineTo(0, h);
+                    break;
+                case SWEEP:
+                    path.moveTo(0, 110 * u);
+                    path.quadTo(0, 0, 130 * u, 0);
+                    path.lineTo(w, 0);
+                    path.lineTo(w, h);
+                    path.lineTo(0, h);
+                    break;
+                case TERMINAL:
+                    path.addRect(0, 0, w, h, Path.Direction.CW);
+                    break;
+                case FLOATING:
+                    path.addRoundRect(12 * u, 0, w - 12 * u, h - 10 * u, 38 * u, 38 * u, Path.Direction.CW);
+                    break;
+                case FILM:
+                    path.addRect(0, 0, w, h, Path.Direction.CW);
+                    break;
+                case RECEIPT:
+                    path.moveTo(0, 14 * u);
+                    for (float x = 0; x < w; x += 24 * u) {
+                        path.lineTo(x + 12 * u, 0);
+                        path.lineTo(x + 24 * u, 14 * u);
+                    }
+                    path.lineTo(w, h);
+                    path.lineTo(0, h);
+                    break;
+            }
+            path.close();
+            canvas.drawPath(path, paint);
+            if (edge == Edge.TERMINAL) {
+                detail.setColor(accent);
+                canvas.drawRect(0, 0, w, 2 * u, detail);
+            } else if (edge == Edge.FILM) {
+                detail.setColor(0xFF0F0F0F);
+                for (float x = 10 * u; x < w; x += 26 * u) {
+                    canvas.drawRoundRect(x, 9 * u, x + 14 * u, 19 * u, 3 * u, 3 * u, detail);
+                }
+            }
+        }
+
+        @Override
+        public void setAlpha(int alpha) {
+            paint.setAlpha(alpha);
+        }
+
+        @Override
+        public void setColorFilter(ColorFilter filter) {
+            paint.setColorFilter(filter);
+        }
+
+        @Override
+        public int getOpacity() {
+            return PixelFormat.TRANSLUCENT;
+        }
+    }
+
+    /** Progress, marked the app's way; the current mark slides and stretches to the next. */
     private final class Indicator extends View {
         private final Paint paint = new Paint(Paint.ANTI_ALIAS_FLAG);
-        private float page, segments;
+        private final Path path = new Path();
+        private float page;
         private ValueAnimator animator;
 
         Indicator(Context context) {
             super(context);
         }
 
-        void target(int to, boolean asSegments, boolean animate) {
+        void target(int to, boolean animate) {
             if (animator != null) animator.cancel();
-            float fromPage = page, fromShape = segments, toShape = asSegments ? 1f : 0f;
             if (!animate) {
                 page = to;
-                segments = toShape;
                 invalidate();
                 return;
             }
-            animator = ValueAnimator.ofFloat(0f, 1f);
+            animator = ValueAnimator.ofFloat(page, to);
             animator.setDuration(480);
             animator.addUpdateListener(a -> {
-                float f = (float) a.getAnimatedValue();
-                page = fromPage + (to - fromPage) * f;
-                segments = fromShape + (toShape - fromShape) * f;
+                page = (float) a.getAnimatedValue();
                 invalidate();
             });
             animator.start();
@@ -666,18 +779,63 @@ public abstract class XoerisGuideActivity extends Activity {
 
         @Override
         protected void onDraw(Canvas canvas) {
-            int total = pages.size();
-            float gap = dp(5), dot = dp(8), wide = dp(22), height = dot - segments * dp(3);
-            float segment = (getWidth() - gap * (total - 1)) / total;
-            float x = 0, y = (getHeight() - height) / 2f;
+            int total = pages.size(), off = 0xFF3A3A3C;
+            float w = getWidth(), mid = getHeight() / 2f, u = dp(1);
+            float step = Math.min(18 * u, w / total);
+            if (look.marks == Marks.LINE) {
+                // A wave that has filled as far as the page reached.
+                for (int i = 0; i < 80; i++) {
+                    float x = w * i / 80f, next = w * (i + 1) / 80f;
+                    paint.setColor(i / 80f <= (page + 1) / total ? accent : off);
+                    paint.setStrokeWidth(3 * u);
+                    canvas.drawLine(x, mid + (float) Math.sin(x / (7 * u)) * 3 * u,
+                            next, mid + (float) Math.sin(next / (7 * u)) * 3 * u, paint);
+                }
+                return;
+            }
+            if (look.marks == Marks.PROMPT) {
+                paint.setColor(accent);
+                paint.setTypeface(Typeface.MONOSPACE);
+                paint.setTextSize(13 * u);
+                StringBuilder bar = new StringBuilder("$ [");
+                for (int i = 0; i < total; i++) bar.append(i <= Math.round(page) ? '#' : '.');
+                canvas.drawText(bar.append(']').toString(), 0, mid + 5 * u, paint);
+                return;
+            }
+            if (look.marks == Marks.ORBIT) {
+                paint.setColor(off);
+                canvas.drawRect(4 * u, mid - u / 2, 4 * u + step * (total - 1), mid + u / 2, paint);
+                for (int i = 0; i < total; i++) canvas.drawCircle(4 * u + i * step, mid, 2.5f * u, paint);
+                paint.setColor(accent);
+                canvas.drawCircle(4 * u + page * step, mid, 6 * u, paint);
+                return;
+            }
             for (int i = 0; i < total; i++) {
                 float near = Math.max(0f, 1f - Math.abs(i - page));
-                float asDot = dot + (wide - dot) * near;
-                float width = asDot + (segment - asDot) * segments;
-                float lit = near + (Math.max(near, i < page ? 1f : 0f) - near) * segments;
-                paint.setColor(mix(0xFF3A3A3C, accent, lit));
-                canvas.drawRoundRect(x, y, x + width, y + height, height / 2, height / 2, paint);
-                x += width + gap;
+                paint.setColor(mix(off, accent, i < page ? Math.max(near, 0.55f) : near));
+                float x = i * step + 5 * u, size = (3.5f + 2 * near) * u;
+                switch (look.marks) {
+                    case SQUARES:
+                        canvas.drawRect(x - size, mid - size, x + size, mid + size, paint);
+                        break;
+                    case DIAMONDS:
+                        path.reset();
+                        path.moveTo(x, mid - size * 1.3f);
+                        path.lineTo(x + size * 1.3f, mid);
+                        path.lineTo(x, mid + size * 1.3f);
+                        path.lineTo(x - size * 1.3f, mid);
+                        path.close();
+                        canvas.drawPath(path, paint);
+                        break;
+                    case FRAMES:
+                        canvas.drawRoundRect(x - 5 * u, mid - size, x + 5 * u, mid + size, u, u, paint);
+                        break;
+                    case STUBS:
+                        canvas.drawRect(x - u - near * 2 * u, mid - 6 * u, x + u + near * 2 * u, mid + 6 * u, paint);
+                        break;
+                    default:
+                        canvas.drawCircle(x, mid, size, paint);
+                }
             }
         }
     }
