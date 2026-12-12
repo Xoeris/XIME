@@ -16,12 +16,20 @@ public final class Transform {
     /** A 4x5 colour matrix from HLIB.Imaging.Editing (rows red, green, blue, alpha; offset last), or null for none. */
     public final float[] grade;
 
+    /** Share of the picture cut from the left, top, right and bottom (0..1 each), or null for none. */
+    public final float[] crop;
+
     public Transform(float x, float y, float scale, float rotation, float opacity) {
-        this(x, y, scale, rotation, opacity, null);
+        this(x, y, scale, rotation, opacity, null, null);
     }
 
     public Transform(float x, float y, float scale, float rotation, float opacity, float[] grade) {
+        this(x, y, scale, rotation, opacity, grade, null);
+    }
+
+    public Transform(float x, float y, float scale, float rotation, float opacity, float[] grade, float[] crop) {
         this.grade = grade;
+        this.crop = crop;
         this.x = x;
         this.y = y;
         this.scale = scale;

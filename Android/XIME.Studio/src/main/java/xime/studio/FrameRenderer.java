@@ -41,6 +41,17 @@ final class FrameRenderer implements AutoCloseable {
             + "uniform mat4 uTex;\n"
             + "varying vec2 vUv;\n"
             + "void main() { gl_Position = vec4(aPos, 0.0, 1.0); vUv = (uTex * vec4(aUv, 0.0, 1.0)).xy; }\n";
+    /** The video's own vertex shader: uCrop is the share cut from the left, top, right and bottom. */
+    private static final String VIDEO_VERTEX = "attribute vec2 aPos;\n"
+            + "attribute vec2 aUv;\n"
+            + "uniform mat4 uTex;\n"
+            + "uniform vec4 uCrop;\n"
+            + "varying vec2 vUv;\n"
+            + "void main() {\n"
+            + "  gl_Position = vec4(aPos, 0.0, 1.0);\n"
+            + "  vec2 c = vec2(mix(uCrop.x, 1.0 - uCrop.z, aUv.x), mix(uCrop.w, 1.0 - uCrop.y, aUv.y));\n"
+            + "  vUv = (uTex * vec4(c, 0.0, 1.0)).xy;\n"
+            + "}\n";
     /** Enlarged video is resampled with HLIB's sharp filter; uTexel is zero otherwise. */
     private static String videoFragment() {
         return "#extension GL_OES_EGL_image_external : require\n"
@@ -226,7 +237,7 @@ final class FrameRenderer implements AutoCloseable {
         eglSurface = EGL14.eglCreateWindowSurface(display, configs[0], encoderInput, new int[]{EGL14.EGL_NONE}, 0);
         check(EGL14.eglMakeCurrent(display, eglSurface, eglSurface, context), "eglMakeCurrent");
 
-        videoProgram = link(VERTEX, videoFragment());
+        videoProgram = link(VIDEO_VERTEX, videoFragment());
         pictureProgram = link(VERTEX, PICTURE_FRAGMENT);
         Matrix.setIdentityM(identity, 0);
         callbacks.start();
@@ -253,13 +264,17 @@ final class FrameRenderer implements AutoCloseable {
      */
     void drawVideo(VideoTexture video, int videoWidth, int videoHeight, int rotation, Transform transform) {
         boolean sideways = rotation == 90 || rotation == 270;
-        float[] size = Placement.size(Placement.Sizing.FIT, sideways ? videoHeight : videoWidth,
-                sideways ? videoWidth : videoHeight, width, height, transform.scale);
+        float[] cut = transform.crop == null ? new float[]{0, 0, 0, 0} : transform.crop;
+        float keptW = Math.max(0.05f, 1f - cut[0] - cut[2]);
+        float keptH = Math.max(0.05f, 1f - cut[1] - cut[3]);
+        float[] size = Placement.size(Placement.Sizing.FIT, (sideways ? videoHeight : videoWidth) * keptW,
+                (sideways ? videoWidth : videoHeight) * keptH, width, height, transform.scale);
         // Sharpen only when the picture is drawn larger than the video is.
         boolean enlarged = Math.max(size[0], size[1]) > Math.max(videoWidth, videoHeight) * 1.02f;
         int texel = GLES20.glGetUniformLocation(videoProgram, "uTexel");
         GLES20.glUseProgram(videoProgram);
         if (enlarged) GLES20.glUniform2f(texel, 1f / videoWidth, 1f / videoHeight);
+        GLES20.glUniform4f(GLES20.glGetUniformLocation(videoProgram, "uCrop"), cut[0], cut[1], cut[2], cut[3]);
         float[] g = transform.grade;
         GLES20.glUniform1f(GLES20.glGetUniformLocation(videoProgram, "uGraded"), g == null ? 0f : 1f);
         if (g != null) {
@@ -270,6 +285,8 @@ final class FrameRenderer implements AutoCloseable {
                 transform);
         GLES20.glUseProgram(videoProgram);
         GLES20.glUniform2f(texel, 0f, 0f);
+        GLES20.glUniform4f(GLES20.glGetUniformLocation(videoProgram, "uCrop"), 0f, 0f, 0f, 0f);
+        GLES20.glUniform1f(GLES20.glGetUniformLocation(videoProgram, "uGraded"), 0f);
     }
 
     /** Texture coordinates for the corners (bottom-left, bottom-right, top-left, top-right) of an upright frame. */
