@@ -614,7 +614,7 @@ public final class CardMorpher {
         Bitmap destination;
         try {
             ImageView hero = findHero(activity.getWindow().getDecorView());
-            if (hero != null) state.layer.setHero(hero);
+            state.layer.setHero(hero);
             int heroVisibility = hero == null ? View.VISIBLE : hero.getVisibility();
             if (hero != null) hero.setVisibility(View.INVISIBLE);
             try {
@@ -933,6 +933,8 @@ public final class CardMorpher {
 
         /** The picture that grows from the card into its place on the destination screen. */
         void setHero(ImageView view) {
+            hero = null;
+            if (view == null) return;
             int[] at = new int[2];
             int[] own = new int[2];
             view.getLocationInWindow(at);
@@ -950,13 +952,17 @@ public final class CardMorpher {
             heroRect.offset(at[0] - own[0] + view.getPaddingLeft(), top + view.getPaddingTop());
         }
 
-        private void drawHero(Canvas canvas) {
-            float corner = smooth(0f, 1f, progress);
-            paint.setAlpha(Math.round(255f * corner));
+        /**
+         * Draws the picture between its card (amount 0) and {@code from}, where it sits on the
+         * destination screen (amount 1), with that screen at {@code backdrop} opacity behind it.
+         */
+        private void drawHero(Canvas canvas, RectF from, float amount, float backdrop) {
+            float open = smooth(0f, 1f, amount);
+            paint.setAlpha(Math.round(255f * backdrop));
             canvas.drawBitmap(destination, null, screen, paint);
-            bounds.set(mix(origin.bounds.left, heroRect.left), mix(origin.bounds.top, heroRect.top),
-                    mix(origin.bounds.right, heroRect.right), mix(origin.bounds.bottom, heroRect.bottom));
-            for (int i = 0; i < cornerRadii.length; i++) cornerRadii[i] = origin.radius * (1f - corner);
+            bounds.set(mix(origin.bounds.left, from.left, amount), mix(origin.bounds.top, from.top, amount),
+                    mix(origin.bounds.right, from.right, amount), mix(origin.bounds.bottom, from.bottom, amount));
+            for (int i = 0; i < cornerRadii.length; i++) cornerRadii[i] = origin.radius * (1f - open);
             mask.reset();
             mask.addRoundRect(bounds, cornerRadii, Path.Direction.CW);
             int width = hero.getIntrinsicWidth();
@@ -968,6 +974,24 @@ public final class CardMorpher {
             canvas.scale(scale, scale);
             hero.draw(canvas);
             canvas.restoreToCount(saved);
+            // Land on the card exactly, also when another picture was swiped to in the viewer.
+            float cardAlpha = exiting ? 1f - smooth(0f, 0.25f, amount) : 0f;
+            if (cardAlpha > 0f) {
+                paint.setAlpha(Math.round(255f * cardAlpha));
+                canvas.drawBitmap(origin.card, null, bounds, paint);
+            }
+        }
+
+        private static float mix(float card, float full, float amount) {
+            return card + (full - card) * amount;
+        }
+
+        /** Where the picture is while the whole screen is dragged by (x, y) and scaled. */
+        private RectF panned(float x, float y, float scale) {
+            float cx = screen.centerX();
+            float cy = screen.centerY();
+            return new RectF(cx + (heroRect.left - cx) * scale + x, cy + (heroRect.top - cy) * scale + y,
+                    cx + (heroRect.right - cx) * scale + x, cy + (heroRect.bottom - cy) * scale + y);
         }
 
         void setDestination(Bitmap bitmap) {
@@ -1059,6 +1083,16 @@ public final class CardMorpher {
                 dragFraction = 1f - t;
             }
 
+            if (hero != null) {
+                if (settlingFromPan) {
+                    float dragged = Math.min(1f, panStartY / Math.max(1f, screen.height() * 0.82f));
+                    drawHero(canvas, panned(panStartX, panStartY, panStartScale), t, (1f - dragged) * t);
+                } else {
+                    drawHero(canvas, panned(panX, panY, panScale), 1f, 1f - dragFraction);
+                }
+                return;
+            }
+
             float width = screen.width() * panScale;
             float height = screen.height() * panScale;
             float left = panX + (screen.width() - width) * 0.5f;
@@ -1121,7 +1155,7 @@ public final class CardMorpher {
                     return;
                 }
                 if (hero != null) {
-                    drawHero(canvas);
+                    drawHero(canvas, heroRect, progress, smooth(0f, 1f, progress));
                     return;
                 }
                 bounds.set(mix(origin.bounds.left, 0), mix(origin.bounds.top, 0),
@@ -1157,6 +1191,10 @@ public final class CardMorpher {
                     : Math.round(255f * (1f - smooth(0.15f, 0.8f, progress))));
             canvas.drawBitmap(origin.backdrop, null, screen, paint);
             if (destination == null) return;
+            if (hero != null) {
+                drawHero(canvas, heroRect, progress, smooth(0f, 1f, progress));
+                return;
+            }
             // The background recedes gently while the card takes focus.
             paint.setColor(Color.BLACK);
             paint.setAlpha(Math.round(28f * progress));
