@@ -553,7 +553,7 @@ public final class CardMorpher {
 
     /** A view with this tag holds the morph back while it has no drawable, so the card never grows black. */
     public static final String TAG_AWAIT_DRAWABLE = "xime.morph.await-drawable";
-    private static final long AWAIT_CONTENT_MS = 700L;
+    private static final long AWAIT_CONTENT_MS = 1500L;
 
     private static void awaitContent(Activity activity, State state, View decor, long deadline) {
         decor.postOnAnimation(() -> {
@@ -567,6 +567,22 @@ public final class CardMorpher {
             captureDestination(activity, state);
             animate(activity, state, false);
         });
+    }
+
+    private static ImageView findHero(View view) {
+        if (view.getVisibility() != View.VISIBLE) return null;
+        if (view instanceof ImageView && TAG_AWAIT_DRAWABLE.equals(view.getTag())) {
+            boolean ready = ((ImageView) view).getDrawable() != null && view.getGlobalVisibleRect(new Rect());
+            return ready ? (ImageView) view : null;
+        }
+        if (view instanceof ViewGroup) {
+            ViewGroup group = (ViewGroup) view;
+            for (int i = 0; i < group.getChildCount(); i++) {
+                ImageView found = findHero(group.getChildAt(i));
+                if (found != null) return found;
+            }
+        }
+        return null;
     }
 
     private static boolean isAwaitingDrawable(View view) {
@@ -597,7 +613,15 @@ public final class CardMorpher {
         if (target != null) target.setVisibility(View.INVISIBLE);
         Bitmap destination;
         try {
-            destination = effectSnapshot(activity.getWindow().getDecorView());
+            ImageView hero = findHero(activity.getWindow().getDecorView());
+            if (hero != null) state.layer.setHero(hero);
+            int heroVisibility = hero == null ? View.VISIBLE : hero.getVisibility();
+            if (hero != null) hero.setVisibility(View.INVISIBLE);
+            try {
+                destination = effectSnapshot(activity.getWindow().getDecorView());
+            } finally {
+                if (hero != null) hero.setVisibility(heroVisibility);
+            }
         } finally {
             if (target != null) target.setVisibility(visibility);
             state.layer.setVisibility(View.VISIBLE);
@@ -904,6 +928,45 @@ public final class CardMorpher {
             }
         }
 
+        private android.graphics.drawable.Drawable hero;
+        private final RectF heroRect = new RectF();
+
+        /** The picture that grows from the card into its place on the destination screen. */
+        void setHero(ImageView view) {
+            int[] at = new int[2];
+            int[] own = new int[2];
+            view.getLocationInWindow(at);
+            getLocationInWindow(own);
+            hero = view.getDrawable();
+            heroRect.set(0, 0, hero.getIntrinsicWidth(), hero.getIntrinsicHeight());
+            if (heroRect.isEmpty()) {
+                hero = null;
+                return;
+            }
+            view.getImageMatrix().mapRect(heroRect);
+            heroRect.offset(at[0] - own[0] + view.getPaddingLeft(), at[1] - own[1] + view.getPaddingTop());
+        }
+
+        private void drawHero(Canvas canvas) {
+            float corner = smooth(0f, 1f, progress);
+            paint.setAlpha(Math.round(255f * corner));
+            canvas.drawBitmap(destination, null, screen, paint);
+            bounds.set(mix(origin.bounds.left, heroRect.left), mix(origin.bounds.top, heroRect.top),
+                    mix(origin.bounds.right, heroRect.right), mix(origin.bounds.bottom, heroRect.bottom));
+            for (int i = 0; i < cornerRadii.length; i++) cornerRadii[i] = origin.radius * (1f - corner);
+            mask.reset();
+            mask.addRoundRect(bounds, cornerRadii, Path.Direction.CW);
+            int width = hero.getIntrinsicWidth();
+            int height = hero.getIntrinsicHeight();
+            float scale = Math.max(bounds.width() / width, bounds.height() / height);
+            int saved = canvas.save();
+            canvas.clipPath(mask);
+            canvas.translate(bounds.centerX() - width * scale / 2f, bounds.centerY() - height * scale / 2f);
+            canvas.scale(scale, scale);
+            hero.draw(canvas);
+            canvas.restoreToCount(saved);
+        }
+
         void setDestination(Bitmap bitmap) {
             if (destination != null) destination.recycle();
             destination = bitmap;
@@ -1048,8 +1111,14 @@ public final class CardMorpher {
                 paint.setAlpha(255);
                 canvas.drawBitmap(origin.backdrop, null, screen, paint);
                 if (destination == null) {
+                    paint.setAlpha(255);
+                    canvas.drawBitmap(origin.card, null, origin.bounds, paint);
                     // Waiting for the destination: the element was painted out of the backdrop, so draw it in place.
                     drawSharedElement(canvas);
+                    return;
+                }
+                if (hero != null) {
+                    drawHero(canvas);
                     return;
                 }
                 bounds.set(mix(origin.bounds.left, 0), mix(origin.bounds.top, 0),
