@@ -10,7 +10,7 @@ import android.graphics.Canvas;
 import android.graphics.Color;
 import android.graphics.drawable.Drawable;
 import android.graphics.PixelFormat;
-import android.graphics.PathMeasure;
+import android.graphics.RectF;
 import android.graphics.ColorFilter;
 import android.graphics.Paint;
 import android.graphics.Path;
@@ -24,6 +24,7 @@ import android.provider.Settings;
 import android.view.Gravity;
 import android.view.MotionEvent;
 import android.view.View;
+import android.widget.FrameLayout;
 import android.widget.LinearLayout;
 import android.widget.TextView;
 
@@ -110,11 +111,11 @@ public abstract class XoerisGuideActivity extends Activity {
 
     protected abstract Look look();
 
-    /** Draws one page's picture on a 320 x 300 sheet. Shapes morph into the next page's in drawing order. */
-    protected abstract void draw(Sheet sheet, int page);
+    /** Stacks one page's screen; its blocks morph into the next page's in order. */
+    protected abstract void draw(GuideScreen screen, int page);
 
-    /** Where the guide leads. */
-    protected abstract Class<? extends Activity> home();
+    /** Where the guide leads: the app itself or its sign-in, never back through the splash screen. */
+    protected abstract Intent next();
 
     public static boolean seen(Context context) {
         return context.getSharedPreferences(PREFS, MODE_PRIVATE).getBoolean("seen", false);
@@ -191,8 +192,14 @@ public abstract class XoerisGuideActivity extends Activity {
 
     private void finishGuide() {
         getSharedPreferences(PREFS, MODE_PRIVATE).edit().putBoolean("seen", true).apply();
-        // Whatever opened the app (a file, a link) still reaches it.
-        startActivity(new Intent(getIntent()).setClass(this, home()));
+        Intent next = next();
+        // A file or link that opened the app still reaches it.
+        Intent opened = getIntent();
+        if (opened.getData() != null) {
+            next.setAction(opened.getAction()).setDataAndType(opened.getData(), opened.getType())
+                    .addFlags(opened.getFlags() & Intent.FLAG_GRANT_READ_URI_PERMISSION);
+        }
+        startActivity(next);
         finish();
     }
 
@@ -306,7 +313,7 @@ public abstract class XoerisGuideActivity extends Activity {
 
         morph = ValueAnimator.ofFloat(animate ? 0f : 1f, 1f);
         morph.setDuration(animate ? 560 : 0);
-        morph.setInterpolator(new android.view.animation.DecelerateInterpolator(1.6f));
+        morph.setInterpolator(xime.animation.SpringCurve.clamped(SPRING));
         morph.addUpdateListener(animation -> {
             float f = (float) animation.getAnimatedValue();
             if (animate && oldHeight > 0) {
@@ -425,230 +432,112 @@ public abstract class XoerisGuideActivity extends Activity {
         return Math.round(value * getResources().getDisplayMetrics().density);
     }
 
-    private static final int POINTS = 72;
+    /** Musify's player morph: a spring with a little bounce and a soft settle. */
+    private static final float SPRING = 0.78f;
 
-    /** One outline, kept as evenly spaced points so that any shape can flow into any other. */
-    private static final class Shape {
-        final float[] at;
-        final int color;
-
-        Shape(float[] at, int color) {
-            this.at = at;
-            this.color = color;
-        }
-
-        static Shape nothing() {
-            float[] at = new float[POINTS * 2];
-            for (int i = 0; i < POINTS; i++) {
-                at[i * 2] = 160;
-                at[i * 2 + 1] = 150;
-            }
-            return new Shape(at, 0);
-        }
-
-        static Shape between(Shape a, Shape b, float f) {
-            float[] at = new float[POINTS * 2];
-            for (int i = 0; i < at.length; i++) at[i] = a.at[i] + (b.at[i] - a.at[i]) * f;
-            return new Shape(at, mix(a.color, b.color, Math.max(0f, Math.min(1f, f))));
-        }
-    }
-
-    private static final class Label {
-        final float x, y, size;
-        final int color;
-        final String value;
-        final boolean centred;
-
-        Label(float x, float y, float size, int color, String value, boolean centred) {
-            this.x = x;
-            this.y = y;
-            this.size = size;
-            this.color = color;
-            this.value = value;
-            this.centred = centred;
-        }
-    }
-
-    /** What an app draws a page with. */
-    public static final class Sheet {
-        public static final int CARD = 0xFF1C1C1E, HIGH = 0xFF2C2C2E, INK = 0xFF6E6E73, WHITE = 0xFFFFFFFF,
-                BLACK = 0xFF000000, BACK = 0xFF0F0F0F;
-        public final int accent, soft, faint;
-        private final List<Shape> shapes = new ArrayList<>();
-        private final List<Label> labels = new ArrayList<>();
-
-        Sheet(int accent) {
-            this.accent = accent;
-            this.soft = tint(accent, 120);
-            this.faint = tint(accent, 45);
-        }
-
-        private void add(Path path, int color) {
-            PathMeasure measure = new PathMeasure(path, true);
-            float length = measure.getLength();
-            float[] at = new float[POINTS * 2], point = new float[2];
-            for (int i = 0; i < POINTS; i++) {
-                measure.getPosTan(length * i / POINTS, point, null);
-                at[i * 2] = point[0];
-                at[i * 2 + 1] = point[1];
-            }
-            shapes.add(new Shape(at, color));
-        }
-
-        public void box(float x, float y, float w, float h, float r, int color) {
-            Path path = new Path();
-            path.addRoundRect(x, y, x + w, y + h, r, r, Path.Direction.CW);
-            add(path, color);
-        }
-
-        public void dot(float x, float y, float r, int color) {
-            Path path = new Path();
-            path.addCircle(x, y, r, Path.Direction.CW);
-            add(path, color);
-        }
-
-        /** A closed outline through x, y pairs. */
-        public void poly(int color, float... at) {
-            Path path = new Path();
-            path.moveTo(at[0], at[1]);
-            for (int i = 2; i < at.length; i += 2) path.lineTo(at[i], at[i + 1]);
-            path.close();
-            add(path, color);
-        }
-
-        public void hex(float x, float y, float r, int color) {
-            float[] at = new float[12];
-            for (int i = 0; i < 6; i++) {
-                double angle = Math.PI / 3 * i - Math.PI / 2;
-                at[i * 2] = x + (float) Math.cos(angle) * r;
-                at[i * 2 + 1] = y + (float) Math.sin(angle) * r;
-            }
-            poly(color, at);
-        }
-
-        public void line(float x1, float y1, float x2, float y2, float width, int color) {
-            float dx = x2 - x1, dy = y2 - y1, length = (float) Math.max(0.01, Math.hypot(dx, dy));
-            float ox = -dy / length * width / 2, oy = dx / length * width / 2;
-            poly(color, x1 + ox, y1 + oy, x2 + ox, y2 + oy, x2 - ox, y2 - oy, x1 - ox, y1 - oy);
-        }
-
-        /** Part of a ring, or a slice of pie when the thickness equals the radius. */
-        public void arc(float x, float y, float r, float thick, float start, float sweep, int color) {
-            int steps = 36;
-            float[] at = new float[(steps + 1) * 4];
-            for (int i = 0; i <= steps; i++) {
-                double angle = Math.toRadians(start + sweep * i / steps);
-                at[i * 2] = x + (float) Math.cos(angle) * r;
-                at[i * 2 + 1] = y + (float) Math.sin(angle) * r;
-                int back = at.length - 2 - i * 2;
-                at[back] = x + (float) Math.cos(angle) * (r - thick);
-                at[back + 1] = y + (float) Math.sin(angle) * (r - thick);
-            }
-            poly(color, at);
-        }
-
-        /** A ribbon that waves from left to right. */
-        public void wave(float x, float y, float width, float amplitude, float period, float thick, float phase,
-                         int color) {
-            int steps = 40;
-            float[] at = new float[(steps + 1) * 4];
-            for (int i = 0; i <= steps; i++) {
-                float px = x + width * i / steps;
-                float py = y + (float) Math.sin((px / period + phase) * Math.PI * 2) * amplitude;
-                at[i * 2] = px;
-                at[i * 2 + 1] = py - thick / 2;
-                int back = at.length - 2 - i * 2;
-                at[back] = px;
-                at[back + 1] = py + thick / 2;
-            }
-            poly(color, at);
-        }
-
-        public void text(float x, float y, float size, int color, String value) {
-            labels.add(new Label(x, y, size, color, value, false));
-        }
-
-        public void middle(float x, float y, float size, int color, String value) {
-            labels.add(new Label(x, y, size, color, value, true));
-        }
-    }
-
-    private final class Art extends View {
-        private final Paint paint = new Paint(Paint.ANTI_ALIAS_FLAG);
-        private final Path path = new Path();
-        private List<Shape> from = new ArrayList<>(), to = new ArrayList<>();
-        private List<Label> oldLabels = new ArrayList<>(), labels = new ArrayList<>();
-        private float progress = 1f;
+    private final class Art extends FrameLayout {
+        private GuideScreen screen;
         private ValueAnimator animator;
 
         Art(Context context) {
             super(context);
+            setClipChildren(false);
+            setClipToPadding(false);
         }
 
         void target(Page page, int index, boolean animate) {
             if (animator != null) animator.cancel();
-            from = current();
-            oldLabels = labels;
-            Sheet sheet = new Sheet(accent);
-            XoerisGuideActivity.this.draw(sheet, index);
-            to = sheet.shapes;
-            labels = sheet.labels;
+            GuideScreen old = screen;
+            List<RectF> rects = new ArrayList<>();
+            List<GuideScreen.Block> before = new ArrayList<>();
+            if (old != null) {
+                before.add(old.window);
+                before.addAll(old.blocks);
+                for (GuideScreen.Block block : before) rects.add(onScreen(block));
+            }
+            screen = new GuideScreen(XoerisGuideActivity.this, accent, look.surface,
+                    look.corner, look.type);
+            XoerisGuideActivity.this.draw(screen, index);
+            removeAllViews();
+            int width = Math.min(getResources().getDisplayMetrics().widthPixels - dp(56), dp(340));
+            addView(screen.window, new FrameLayout.LayoutParams(width, -2, Gravity.CENTER));
+            screen.window.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO_HIDE_DESCENDANTS);
             setContentDescription(page.title);
-            if (!animate) {
-                progress = 1f;
-                invalidate();
-                return;
-            }
-            progress = 0f;
-            animator = ValueAnimator.ofFloat(0f, 1f);
-            animator.setDuration(680);
-            animator.setInterpolator(new android.view.animation.OvershootInterpolator(0.8f));
-            animator.addUpdateListener(a -> {
-                progress = (float) a.getAnimatedValue();
-                invalidate();
+
+            List<GuideScreen.Block> now = new ArrayList<>();
+            now.add(screen.window);
+            now.addAll(screen.blocks);
+            GuideScreen current = screen;
+            current.window.setAlpha(animate && old != null ? 1f : 0f);
+            getViewTreeObserver().addOnPreDrawListener(new android.view.ViewTreeObserver.OnPreDrawListener() {
+                @Override
+                public boolean onPreDraw() {
+                    getViewTreeObserver().removeOnPreDrawListener(this);
+                    fit();
+                    current.window.setAlpha(1f);
+                    // Biggest flows into biggest, so no large shape shrinks into a title row over its neighbours.
+                    List<Integer> news = bySize(now), olds = bySize(before);
+                    for (int k = 0; k < news.size() && k < olds.size(); k++) {
+                        GuideScreen.Block block = now.get(news.get(k));
+                        int i = olds.get(k);
+                        RectF was = rects.get(i), is = onScreen(block);
+                        float scale = block == current.window ? block.getScaleX()
+                                : current.window.getScaleX();
+                        block.from = new RectF((was.left - is.left) / scale, (was.top - is.top) / scale,
+                                (was.right - is.left) / scale, (was.bottom - is.top) / scale);
+                        block.fromColor = before.get(i).color;
+                        block.fromRadius = before.get(i).radius;
+                    }
+                    animator = ValueAnimator.ofFloat(0f, 1f);
+                    animator.setDuration(640);
+                    animator.setInterpolator(new android.view.animation.LinearInterpolator());
+                    xime.animation.SpringCurve spring = new xime.animation.SpringCurve(SPRING);
+                    animator.addUpdateListener(a -> {
+                        float time = (float) a.getAnimatedValue();
+                        for (int i = 0; i < now.size(); i++) {
+                            // Each block sets off a moment after the one above it.
+                            float own = Math.max(0f, Math.min(1f, (time - 0.035f * i) / (1f - 0.035f * i)));
+                            now.get(i).morph(spring.getInterpolation(own));
+                        }
+                    });
+                    for (GuideScreen.Block block : now) block.morph(0f);
+                    animator.start();
+                    return true;
+                }
             });
-            animator.start();
         }
 
-        private List<Shape> current() {
-            List<Shape> now = new ArrayList<>();
-            int count = Math.max(from.size(), to.size());
-            for (int i = 0; i < count; i++) {
-                Shape b = i < to.size() ? to.get(i) : Shape.nothing();
-                Shape a = i < from.size() ? from.get(i) : Shape.nothing();
-                now.add(progress >= 1f ? b : Shape.between(a, b, progress));
-            }
-            return now;
+        private List<Integer> bySize(List<GuideScreen.Block> blocks) {
+            List<Integer> order = new ArrayList<>();
+            for (int i = 0; i < blocks.size(); i++) order.add(i);
+            order.sort((a, b) -> blocks.get(b).getWidth() * blocks.get(b).getHeight()
+                    - blocks.get(a).getWidth() * blocks.get(a).getHeight());
+            return order;
         }
 
-        private void write(Canvas canvas, List<Label> words, float alpha) {
-            for (Label label : words) {
-                paint.setColor(label.color);
-                paint.setAlpha(Math.round(Color.alpha(label.color) * alpha));
-                paint.setTextSize(label.size);
-                paint.setTypeface(Typeface.create(look.type, Typeface.BOLD));
-                paint.setTextAlign(label.centred ? Paint.Align.CENTER : Paint.Align.LEFT);
-                canvas.drawText(label.value, label.x, label.y, paint);
-            }
+        private RectF onScreen(View view) {
+            int[] at = new int[2], base = new int[2];
+            view.getLocationInWindow(at);
+            getLocationInWindow(base);
+            float x = at[0] - base[0], y = at[1] - base[1];
+            float scale = screen == null ? 1f : screen.window.getScaleX();
+            return new RectF(x, y, x + view.getWidth() * scale, y + view.getHeight() * scale);
+        }
+
+        /** A screen taller than the room left for it shrinks as a whole. */
+        private void fit() {
+            if (screen == null || screen.window.getHeight() == 0) return;
+            float scale = Math.min(1f, (getHeight() - dp(16)) / (float) screen.window.getHeight());
+            screen.window.setPivotX(screen.window.getWidth() / 2f);
+            screen.window.setPivotY(screen.window.getHeight() / 2f);
+            screen.window.setScaleX(scale);
+            screen.window.setScaleY(scale);
         }
 
         @Override
-        protected void onDraw(Canvas canvas) {
-            float scale = Math.min(getWidth() / 320f, getHeight() / 300f);
-            canvas.translate((getWidth() - 320 * scale) / 2f, (getHeight() - 300 * scale) / 2f);
-            canvas.scale(scale, scale);
-            for (Shape shape : current()) {
-                if (Color.alpha(shape.color) == 0) continue;
-                paint.setColor(shape.color);
-                path.reset();
-                path.moveTo(shape.at[0], shape.at[1]);
-                for (int i = 2; i < shape.at.length; i += 2) path.lineTo(shape.at[i], shape.at[i + 1]);
-                path.close();
-                canvas.drawPath(path, paint);
-            }
-            float f = Math.max(0f, Math.min(1f, progress));
-            write(canvas, oldLabels, Math.max(0f, 1f - f * 3f));
-            write(canvas, labels, Math.max(0f, (f - 0.55f) / 0.45f));
+        protected void onLayout(boolean changed, int left, int top, int right, int bottom) {
+            super.onLayout(changed, left, top, right, bottom);
+            fit();
         }
     }
 
@@ -769,7 +658,8 @@ public abstract class XoerisGuideActivity extends Activity {
                 return;
             }
             animator = ValueAnimator.ofFloat(page, to);
-            animator.setDuration(480);
+            animator.setDuration(520);
+            animator.setInterpolator(new xime.animation.SpringCurve(SPRING));
             animator.addUpdateListener(a -> {
                 page = (float) a.getAnimatedValue();
                 invalidate();
