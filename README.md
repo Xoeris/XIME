@@ -71,8 +71,8 @@ file, archive and APK tools. Modules depend on each other in one direction, with
 |---|---|
 | `native/` | one C++20 implementation: `core`, `media`, `blur`, `graphics`, `files`, `tests`, `third_party` |
 | `bindings/` | `c` (public headers), `jni`, `dotnet`, `rust` |
-| `android/` | Gradle modules: AI, Animation, Core, Graphics, Haptic, Imaging, Location, Media, Net, Performance, Persistence, Studio, Terminal, Tools, UI. `XIME.Studio` is timeline export to MP4 with text, picture and video layers, clip speed with interpolated slow motion, preview mixing and voice recording on MediaCodec, plus project storage; it needs HLIB checked out next to XIME |
-| `windows/`, `linux/` | .NET projects for desktop apps; `XIME.Media` here is plain .NET despite the folder name |
+| `Android/` | Gradle modules: AI, Animation, Core, Graphics, Haptic, Imaging, Location, Media, Net, Performance, Persistence, Studio, Terminal, Tools, UI. `XIME.Studio` is timeline export to MP4 with text, picture and video layers, clip speed with interpolated slow motion, preview mixing and voice recording on MediaCodec, plus project storage; it needs HLIB checked out next to XIME |
+| `Windows/`, `Linux/` | .NET projects for desktop apps; `XIME.Media` here is plain .NET despite the folder name |
 | `tools/` | `check-independence.sh`, `check-layering.sh`, `public-sync` |
 
 Android apps include modules by project name (`:XIME.Core`, ...) and .NET apps reference the `.csproj` files, so renaming
@@ -382,8 +382,8 @@ versions: core 0.2, graphics 0.1, media 0.9. Threading and ownership rules per l
 | `native/media` (player, queue, lyrics, matching) | Linux CTest; Android builds; playback on Windows and macOS not tested |
 | `native/graphics` | Linux (Intel Iris Xe, RTX 4060) and Android (Adreno 830) tests pass; Windows untried |
 | JNI and P/Invoke bindings | Java on Linux x64 and Android arm64; .NET on Linux x64 |
-| `android/` | 16 modules build; unit tests not all run |
-| `windows/` | builds when cross-compiled on Linux; not run on Windows |
+| `Android/` | 16 modules build; unit tests not all run |
+| `Windows/` | builds when cross-compiled on Linux; not run on Windows |
 
 ## Building
 

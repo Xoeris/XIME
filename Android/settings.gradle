@@ -44,4 +44,4 @@ include ':XIME.Studio'
 include ':XIME.Core.Native'
 include ':XIME.Graphics.Native'
 // include ':XESC'
-// project(':XESC').projectDir = file('../../../XESC/android')
+// project(':XESC').projectDir = file('../../../XESC/Android')

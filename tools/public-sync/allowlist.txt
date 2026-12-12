@@ -14,5 +14,5 @@ native/third_party
 bindings/c
 bindings/dotnet
 bindings/rust
-windows/XIME/XIME.Core
-windows/XIME/XIME.Media
+Windows/XIME/XIME.Core
+Windows/XIME/XIME.Media

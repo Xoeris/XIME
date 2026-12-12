@@ -26,8 +26,8 @@ done < "$ALLOWLIST"
 
 # Remove any .git, bin/, obj/, build/, target/ artifacts and private-only online matchers/Java test refs (ADR-003)
 find "$OUT_DIR" \( -name ".git" -o -name "bin" -o -name "obj" -o -name "build" -o -name "target" \) -exec rm -rf {} + 2>/dev/null || true
-rm -rf "$OUT_DIR/windows/XIME/XIME.Media/SpotifyYouTubeMatcher.cs" \
-       "$OUT_DIR/windows/XIME/XIME.Media/SmartLyricsRetriever.cs" \
+rm -rf "$OUT_DIR/Windows/XIME/XIME.Media/SpotifyYouTubeMatcher.cs" \
+       "$OUT_DIR/Windows/XIME/XIME.Media/SmartLyricsRetriever.cs" \
        "$OUT_DIR/native/tests/java"
 
 echo "=== Scrub 1: File size check (> 5 MB) ==="

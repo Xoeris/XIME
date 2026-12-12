@@ -22,7 +22,7 @@ Unit tests have not been run or verified.
 Needs the .NET SDK (verified with 10.0.114; projects target .NET 8).
 
 ```sh
-cd windows/XIME
+cd Windows/XIME
 for p in */*.csproj; do dotnet build "$p" -p:EnableWindowsTargeting=true; done
 ```
 
@@ -120,7 +120,7 @@ CTest's `BlurCABI` checks the blur against its definition. To compare it on Andr
 
 JNI on Linux (needs a JDK): configure `native/` with `-DXIME_JNI=ON`; CTest then also runs `native/tests/java`.
 
-Android: `./gradlew :XIME.Core.Native:assembleRelease :XIME.Graphics.Native:assembleRelease` in `android/`. The core AAR
+Android: `./gradlew :XIME.Core.Native:assembleRelease :XIME.Graphics.Native:assembleRelease` in `Android/`. The core AAR
 holds `libxime_core.so` and `libxime_jni.so`; the graphics AAR adds the graphics libraries and depends on it.
 
 .NET: the app must be able to load `xime_core`. On Linux, after building `native/` into `build/native`:

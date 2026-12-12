@@ -12,7 +12,7 @@ for d in native bindings; do
   [ -d "$d" ] && DIRS+=("$d")
 done
 
-if grep -rnE 'android/XIME\.|xime\.ui|xime\.tools|xime\.terminal' \
+if grep -rnE 'Android/XIME\.|xime\.ui|xime\.tools|xime\.terminal' \
     --exclude-dir=build --exclude-dir=.gradle --exclude-dir=bin --exclude-dir=obj --exclude-dir=target --exclude-dir=.git \
     "${DIRS[@]}"; then
   echo "FAIL: Foundation (native/ or bindings/) references XIME AFK layer" >&2
