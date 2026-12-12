@@ -1,5 +1,5 @@
 /* XIME's frame interpolation for desktop apps: the Lucine matcher behind a plain C interface. */
-#include "../../android/XIME.Core/src/main/cpp/lucine-motion.h"
+#include "../../Android/XIME.Core/src/main/cpp/lucine-motion.h"
 
 #ifdef _WIN32
 #define XIME_EXPORT __declspec(dllexport)
