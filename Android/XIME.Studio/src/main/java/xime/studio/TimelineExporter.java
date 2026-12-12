@@ -75,7 +75,9 @@ public final class TimelineExporter {
         long totalMs = 0;
         List<AudioSegment> sound = new ArrayList<>(audio);
         for (VideoSegment v : video) {
-            sound.add(new AudioSegment(v.uri, totalMs, v.sourceInMs, v.durationMs, v.volume, v.speed));
+            AudioSegment own = new AudioSegment(v.uri, totalMs, v.sourceInMs, v.durationMs, v.volume, v.speed);
+            own.voiceTool = v.voiceTool;
+            sound.add(own);
             totalMs += v.durationMs;
         }
 

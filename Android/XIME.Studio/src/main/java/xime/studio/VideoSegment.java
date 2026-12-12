@@ -18,6 +18,8 @@ public final class VideoSegment {
     public Effects effects = Effects.NONE;
     /** A looping HLIB.Imaging.Editing combo animation; 0 is none. */
     public int combo = 0;
+    /** HLIB voice tool for this clip's own sound; 0 is none. */
+    public int voiceTool = 0;
 
     /** The transform [intoMs] into this segment, with any combo animation applied. */
     public Transform transformAt(long intoMs) {
