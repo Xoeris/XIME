@@ -84,8 +84,6 @@ public abstract class XoerisGuideActivity extends Activity {
             return new Page(permission, title, message, points);
         }
     }
-
-    private static final String PREFS = "xoeris_guide";
     private static final int REQUEST = 41;
 
     private final List<Page> pages = new ArrayList<>();
@@ -118,8 +116,11 @@ public abstract class XoerisGuideActivity extends Activity {
     protected abstract Intent next();
 
     public static boolean seen(Context context) {
-        return context.getSharedPreferences(PREFS, MODE_PRIVATE).getBoolean("seen", false);
+        return seen;
     }
+
+    /** Onboarding shows on every launch, so this is not stored. */
+    private static boolean seen;
 
     @Override
     protected void onCreate(Bundle state) {
@@ -191,7 +192,7 @@ public abstract class XoerisGuideActivity extends Activity {
     }
 
     private void finishGuide() {
-        getSharedPreferences(PREFS, MODE_PRIVATE).edit().putBoolean("seen", true).apply();
+        seen = true;
         Intent next = next();
         // A file or link that opened the app still reaches it.
         Intent opened = getIntent();
@@ -722,5 +723,11 @@ public abstract class XoerisGuideActivity extends Activity {
                 }
             }
         }
+    }
+
+    @Override
+    protected void onPostCreate(Bundle savedInstanceState) {
+        super.onPostCreate(savedInstanceState);
+        PixelScan.reveal(this, accent());
     }
 }
